@@ -33,6 +33,7 @@ const snmpStatus = require('./snmp-status') // why a device didn't answer SNMP
 const jobs     = require('./jobs')       // LAN requests from the (hosted) dashboard
 const standby  = require('./standby')    // only one agent monitors at a time
 const links    = require('./links')      // topology: which device each device is connected to
+const { metaPattern, announceKey } = require('./alert-match')   // which alerts belong to a device
 const notify   = require('./notify')     // email alerts, incident reports, daily report
 
 const execAsync = promisify(exec)
@@ -302,23 +303,22 @@ const SYSTEM_USER = 'System (agent)'
 
 // The alert history is each device's last announced state (offline/online),
 // so restarts never repeat an alert. Cached per IP after the first lookup.
-const announced = new Map()   // ip → 'online' | 'offline' | null
-async function lastAnnounced(ip) {
-  if (announced.has(ip)) return announced.get(ip)
-  const state = await queryAnnounced(ip)
-  announced.set(ip, state)
-  return state
+const announced = new Map()   // device (announceKey) → 'online' | 'offline' | null
+async function lastAnnounced(dev, ip) {
+  const key = announceKey(dev, ip)
+  if (announced.has(key)) return announced.get(key)
+  return freshAnnounced(dev, ip)
 }
 // Re-read from the database (and refresh the cache) right before alerting
-async function freshAnnounced(ip) {
-  const state = await queryAnnounced(ip)
-  announced.set(ip, state)
+async function freshAnnounced(dev, ip) {
+  const state = await queryAnnounced(dev, ip)
+  announced.set(announceKey(dev, ip), state)
   return state
 }
-async function queryAnnounced(ip) {
+async function queryAnnounced(dev, ip) {
   const latest = async severity => {
     const { data } = await supabase.from('alerts').select('created_at')
-      .ilike('meta', `%IP: ${ip} %`).eq('severity', severity)
+      .ilike('meta', metaPattern(dev, ip)).eq('severity', severity)
       .order('created_at', { ascending: false }).limit(1)
     return data?.[0]?.created_at
   }
@@ -355,12 +355,12 @@ async function insertAlert(dev, kind, method, missed = 0) {
   }
   const { error } = await supabase.from('alerts').insert(full)
   if (error && /column|schema cache/i.test(error.message)) await supabase.from('alerts').insert(base)
-  announced.set(dev.ip, online ? 'online' : 'offline')
+  announced.set(announceKey(dev), online ? 'online' : 'offline')
   if (online) {
     // Close the open offline alert for this IP
     await supabase.from('alerts')
       .update({ acked: true, resolved_at: new Date().toISOString(), resolved_by: SYSTEM_USER, resolution_notes: 'Device is back online' })
-      .ilike('meta', `%IP: ${dev.ip} %`).eq('severity', 'crit').is('resolved_at', null)
+      .ilike('meta', metaPattern(dev)).eq('severity', 'crit').is('resolved_at', null)
   }
 }
 
@@ -374,15 +374,15 @@ async function insertAlert(dev, kind, method, missed = 0) {
 const unreachableWarned = new Set()   // device ids with an open unreachable warning
 const unreachableSynced = new Set()   // device ids checked for a leftover warning since the agent started
 
-function openUnreachableQuery(ip) {
+function openUnreachableQuery(dev) {
   return supabase.from('alerts').select('id')
-    .ilike('meta', `%IP: ${ip} %`).eq('severity', 'warn').ilike('title', '%is unreachable').is('resolved_at', null)
+    .ilike('meta', metaPattern(dev)).eq('severity', 'warn').ilike('title', '%is unreachable').is('resolved_at', null)
 }
 
 async function raiseUnreachableWarning(dev, fails) {
   if (unreachableWarned.has(dev.id)) return
   unreachableWarned.add(dev.id)
-  const { data: open } = await openUnreachableQuery(dev.ip).limit(1)
+  const { data: open } = await openUnreachableQuery(dev).limit(1)
   if (open?.length) return
   const method = `ICMP/ARP${dev.snmp_community && dev.source !== 'discovered' ? '/SNMP' : ''}`
   const base = {
@@ -409,10 +409,11 @@ async function raiseUnreachableWarning(dev, fails) {
 async function resolveUnreachableWarning(dev, ips, note) {
   unreachableWarned.delete(dev.id)
   let closed = false
-  for (const ip of new Set(ips)) {
+  // (one pattern for a device with a known MAC, one per address otherwise)
+  for (const pattern of new Set(ips.map(ip => metaPattern(dev, ip)))) {
     const { data } = await supabase.from('alerts')
       .update({ acked: true, resolved_at: new Date().toISOString(), resolved_by: SYSTEM_USER, resolution_notes: note })
-      .ilike('meta', `%IP: ${ip} %`).eq('severity', 'warn').ilike('title', '%is unreachable').is('resolved_at', null)
+      .ilike('meta', pattern).eq('severity', 'warn').ilike('title', '%is unreachable').is('resolved_at', null)
       .select('id')
     if (data?.length) closed = true
   }
@@ -888,9 +889,9 @@ async function reconcileDevices(net, icmpMap, neighbors, extraLive = []) {
       unreachableSynced.add(d.id)
       const hadWarning = check && await resolveUnreachableWarning(d, [d.ip, ip], `Answered again via ${method}`)
       let cameBack = false
-      if (await lastAnnounced(ip) === 'offline' || (ip !== d.ip && await lastAnnounced(d.ip) === 'offline')) {
+      if (await lastAnnounced(d, ip) === 'offline' || (ip !== d.ip && await lastAnnounced(d, d.ip) === 'offline')) {
         // Confirm against the database right before alerting (another monitor may have just done it)
-        if (await freshAnnounced(ip) === 'offline' || (ip !== d.ip && await freshAnnounced(d.ip) === 'offline')) {
+        if (await freshAnnounced(d, ip) === 'offline' || (ip !== d.ip && await freshAnnounced(d, d.ip) === 'offline')) {
           await insertAlert({ ...d, ip }, 'online', method)
           cameBack = true
         }
@@ -924,7 +925,7 @@ async function reconcileDevices(net, icmpMap, neighbors, extraLive = []) {
       recordSample(d, d.ip, d.status === 'down' ? 'down' : 'unreachable', null)
       if (d.status === 'up' || d.status === 'unknown') await updateDevice(d.id, { status: 'unreachable' })
       // Warning first; Critical follows if it stays unreachable (below)
-      if (d.status !== 'down' && await lastAnnounced(d.ip) !== 'offline') await raiseUnreachableWarning(d, fails)
+      if (d.status !== 'down' && await lastAnnounced(d, d.ip) !== 'offline') await raiseUnreachableWarning(d, fails)
       continue
     }
 
@@ -942,12 +943,12 @@ async function reconcileDevices(net, icmpMap, neighbors, extraLive = []) {
     // Grace period (Settings): wait this long after the device is confirmed
     // offline before alerting — if it comes back first, no alert at all
     const graceOk = nowMs - downSince.get(d.id) >= latencyLimits.graceMin * 60_000
-    if (graceOk && await lastAnnounced(d.ip) !== 'offline' && await freshAnnounced(d.ip) !== 'offline') {
+    if (graceOk && await lastAnnounced(d, d.ip) !== 'offline' && await freshAnnounced(d, d.ip) !== 'offline') {
       console.log(`  [status] ${d.name} ${d.ip} is offline`)
       await insertAlert(d, 'offline', `No response (ICMP ×${FAILS_BEFORE_OFFLINE}, ARP${d.snmp_community && d.source !== 'discovered' ? ', SNMP' : ''})`)
       // The unreachable warning is replaced by the offline (Critical) alert
       await resolveUnreachableWarning(d, [d.ip], 'Confirmed offline — replaced by the offline alert')
-    } else if (unreachableWarned.has(d.id) && await lastAnnounced(d.ip) === 'offline') {
+    } else if (unreachableWarned.has(d.id) && await lastAnnounced(d, d.ip) === 'offline') {
       await resolveUnreachableWarning(d, [d.ip], 'Confirmed offline — replaced by the offline alert')
     }
   }

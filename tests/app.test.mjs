@@ -215,3 +215,17 @@ test('pages do not reload directly on every row change', () => {
     for (const m of s.matchAll(/setInterval\([^\n]*(load|fetch|refresh)[^\n]*, ([1-9]|10)_000\)/gi)) assert.fail(`${p}: ${m[0]}`)
   }
 })
+
+// ── Agent: alerts belong to a device, not to an address ──────
+test('two devices that share an address keep separate alerts', async () => {
+  const { metaPattern, announceKey } = (await import('../poller/alert-match.js')).default
+  const laptop = { ip: '192.168.1.11', mac: '78:BE:81:AB:D6:A8' }, phone = { ip: '192.168.1.11', mac: '3e:2d:b5:14:49:e0' }, bare = { ip: '192.168.1.11', mac: null }
+  const like = (pattern, meta) => meta.toLowerCase().includes(pattern.replaceAll('%', '').toLowerCase())   // ilike '%text%'
+  const meta = d => `[Discovered] IP: ${d.ip} · MAC: ${d.mac ?? '—'} · Location: Unassigned · Method: ICMP · Status: Online`
+  assert.notEqual(announceKey(laptop), announceKey(phone))
+  assert.ok(like(metaPattern(laptop), meta(laptop)) && !like(metaPattern(laptop), meta(phone)))
+  assert.ok(like(metaPattern(phone), meta({ ...phone, ip: '10.0.0.9' })), 'followed when its address changes')
+  assert.equal(announceKey(laptop), announceKey({ ...laptop, ip: '10.0.0.9' }))
+  assert.ok(like(metaPattern(bare), meta(bare)) && !like(metaPattern(bare), meta({ ...bare, ip: '192.168.1.110' })))
+  assert.notEqual(announceKey(bare), announceKey({ ...bare, ip: '192.168.1.12' }))
+})
