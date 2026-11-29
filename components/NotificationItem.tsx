@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+import { useAuth } from '@/components/AuthProvider'
 import { alertDetails } from '@/lib/alert-details'
 import { SEVERITY, formatWhen, type AppNotification } from '@/lib/notifications'
 
@@ -19,23 +21,26 @@ export function SeverityIcon({ severity, size = 16 }: { severity: 'crit' | 'warn
 interface Props {
   n: AppNotification
   canChange: boolean                 // false before the migration is run
-  onRead: (id: number) => void
-  onClear: (id: number) => void
+  onRead: (n: AppNotification) => void
+  onClear: (n: AppNotification) => void
   compact?: boolean                  // dropdown (true) vs history page
 }
 
 export default function NotificationItem({ n, canChange, onRead, onClear, compact }: Props) {
-  const a = n.alert
+  const { can } = useAuth()
+  const alert = n.source === 'alert' ? n.item : null
+  const own = n.source === 'account' ? n.item : null
+  const a = n.item
+  const desc = alert ? alert.root_cause : own?.body
   const sev = SEVERITY[a.severity] ?? SEVERITY.info
-  const d = alertDetails(a)
+  const d = alert ? alertDetails(alert) : null
   const when = formatWhen(a.created_at)
-  const hasDevice = d.ip !== '—'
   const unread = !n.read
 
   return (
     <div
       className={`notif-item${unread ? ' unread' : ''}${compact ? ' compact' : ''}${n.cleared ? ' cleared' : ''}`}
-      onClick={() => { if (unread && canChange) onRead(a.id) }}
+      onClick={() => { if (unread && canChange) onRead(n) }}
       role="listitem"
     >
       <div className="notif-icon" style={{ color: sev.color, background: sev.tint }}>
@@ -47,10 +52,11 @@ export default function NotificationItem({ n, canChange, onRead, onClear, compac
           <span className="notif-title">{a.title}</span>
           {unread && <span className="notif-dot" aria-label="Unread" />}
         </div>
-        {a.root_cause && <div className="notif-desc">{a.root_cause}</div>}
+        {desc && <div className="notif-desc">{desc}</div>}
         <div className="notif-meta">
           <span className="notif-sev" style={{ color: sev.color, background: sev.tint }}>{sev.label}</span>
-          {hasDevice && (
+          {!alert && <span className="notif-sev" style={{ color: 'var(--text2)', background: 'var(--surface3)' }}>Account</span>}
+          {d && d.ip !== '—' && (
             <span className="notif-device" title={`${d.name} · ${d.ip}`}>
               {d.name} · <span className="mono">{d.ip}</span>
             </span>
@@ -60,20 +66,24 @@ export default function NotificationItem({ n, canChange, onRead, onClear, compac
           </span>
           <span className="notif-state">
             {n.cleared ? 'Cleared' : unread ? 'Unread' : 'Read'}
-            {a.resolved_at ? ' · Resolved' : ''}
+            {alert?.resolved_at ? ' · Resolved' : ''}
           </span>
+          {own?.link && <Link className="notif-link" href={own.link} style={{ fontSize: 11 }}>Open</Link>}
+          {own?.audit_id && can('audit.view') && (
+            <Link className="notif-link" href={`/auditlog?entry=${own.audit_id}`} style={{ fontSize: 11 }}>View activity</Link>
+          )}
         </div>
       </div>
 
       {canChange && (
         <div className="notif-actions" onClick={e => e.stopPropagation()}>
           {unread && (
-            <button type="button" className="notif-act" title="Mark as read" aria-label="Mark as read" onClick={() => onRead(a.id)}>
+            <button type="button" className="notif-act" title="Mark as read" aria-label="Mark as read" onClick={() => onRead(n)}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="20 6 9 17 4 12" /></svg>
             </button>
           )}
           {!n.cleared && (
-            <button type="button" className="notif-act" title="Clear" aria-label="Clear notification" onClick={() => onClear(a.id)}>
+            <button type="button" className="notif-act" title="Clear" aria-label="Clear notification" onClick={() => onClear(n)}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
             </button>
           )}

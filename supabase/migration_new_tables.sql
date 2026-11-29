@@ -13,7 +13,6 @@ CREATE TABLE IF NOT EXISTS status_events (
 );
 CREATE INDEX IF NOT EXISTS status_events_device_id_idx  ON status_events(device_id);
 CREATE INDEX IF NOT EXISTS status_events_changed_at_idx ON status_events(changed_at DESC);
-ALTER TABLE status_events DISABLE ROW LEVEL SECURITY;
 
 -- ── Daily report snapshots ────────────────────────────────────
 CREATE TABLE IF NOT EXISTS report_snapshots (
@@ -34,4 +33,3 @@ CREATE TABLE IF NOT EXISTS report_snapshots (
   generated_by    TEXT DEFAULT 'auto'
 );
 CREATE INDEX IF NOT EXISTS report_snapshots_generated_at_idx ON report_snapshots(generated_at DESC);
-ALTER TABLE report_snapshots DISABLE ROW LEVEL SECURITY;

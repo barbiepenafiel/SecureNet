@@ -15,6 +15,21 @@ export interface Profile {
   building_access: string
   last_login: string | null
   created_at: string
+  // Account state (supabase/migration_accounts.sql; missing before it is run)
+  email_verified_at?: string | null
+  must_set_password?: boolean
+}
+
+// Can this account be used? The database applies the same rule (has_app_access()).
+//   unverified   — the email link hasn't been opened yet
+//   set_password — email verified, but the first password isn't set
+export type AccountState = 'active' | 'unverified' | 'set_password'
+
+export function accountState(p: Profile): AccountState {
+  if (p.must_set_password === undefined) return 'active'      // before the migration
+  if (!p.email_verified_at) return 'unverified'
+  if (p.must_set_password) return 'set_password'
+  return 'active'
 }
 
 // What each role is allowed to do.

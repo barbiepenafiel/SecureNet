@@ -1,15 +1,14 @@
 import { createServerClient } from '@/lib/supabase'
 import { requirePermission } from '@/lib/auth-server'
-import type { Role } from '@/lib/roles'
+import { logActivity, notifyUser } from '@/lib/activity-server'
+import { confirmUrl } from '@/lib/auth-links'
+import { inviteError } from '@/lib/auth-errors'
+import { ROLE_LABEL, type Profile, type Role } from '@/lib/roles'
+
+export const runtime = 'nodejs'
 
 const ROLES: Role[] = ['net_admin', 'it_staff']
-
-async function audit(req: Request, actor: string, action: string, target: string, after = '—') {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'server'
-  await createServerClient().from('audit_log').insert({
-    user_name: actor, user_ip: ip, action, object_name: target, after_val: after,
-  }).then(() => {}, () => {})
-}
+const RUN_MIGRATION = 'Run supabase/migration_accounts.sql in the Supabase SQL Editor first.'
 
 // List all users
 export async function GET() {
@@ -22,33 +21,44 @@ export async function GET() {
   return Response.json({ users: data })
 }
 
-// Create a user with a temporary password
+// Invite a user. Supabase emails them a one-time link that verifies their
+// address; they then choose their own password. No usable password is ever
+// made, shown or stored here.
 export async function POST(req: Request) {
   const gate = await requirePermission('users.manage')
   if (gate instanceof Response) return gate
 
   const body = await req.json().catch(() => ({}))
   const email = String(body.email ?? '').trim().toLowerCase()
-  const password = String(body.password ?? '')
-  const full_name = String(body.full_name ?? '').trim()
+  const full_name = String(body.full_name ?? '').trim().slice(0, 80)
   const role = body.role as Role
   const building_access = String(body.building_access ?? 'All sites')
 
   if (!email || !full_name) return Response.json({ error: 'Name and email are required' }, { status: 400 })
-  if (password.length < 8) return Response.json({ error: 'Password must be at least 8 characters' }, { status: 400 })
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Response.json({ error: 'Enter a valid email address' }, { status: 400 })
   if (!ROLES.includes(role)) return Response.json({ error: 'Invalid role' }, { status: 400 })
 
   const db = createServerClient()
-  const { data, error } = await db.auth.admin.createUser({
-    email, password, email_confirm: true,
-    user_metadata: { full_name, role, building_access },
-  })
-  if (error) return Response.json({ error: error.message }, { status: 400 })
+  const { data: existing, error: findErr } = await db.from('profiles').select('id').eq('email', email).limit(1)
+  if (findErr) return Response.json({ error: findErr.message }, { status: 500 })
+  if (existing?.length) return Response.json({ error: 'An account with this email already exists' }, { status: 409 })
 
-  // The trigger creates the profile; set the fields again in case it ran before metadata was read
-  await db.from('profiles').upsert({ id: data.user.id, email, full_name, role, building_access })
-  await audit(req, gate.full_name || gate.email, 'User Added', email, role)
-  return Response.json({ ok: true })
+  // The database creates an account only if this row exists (handle_new_user)
+  const { error: invErr } = await db.from('account_invites')
+    .upsert({ email, full_name, role, building_access, created_at: new Date().toISOString() })
+  if (invErr) {
+    const missing = /account_invites|schema cache/i.test(invErr.message)
+    return Response.json({ error: missing ? RUN_MIGRATION : 'Could not save the invitation. Try again.' }, { status: missing ? 501 : 500 })
+  }
+
+  const { error } = await db.auth.admin.inviteUserByEmail(email, { redirectTo: confirmUrl(req, 'invite') })
+  if (error) {
+    await db.from('account_invites').delete().eq('email', email)     // don't leave it open
+    return Response.json({ error: inviteError(error) }, { status: error.status === 429 ? 429 : 400 })
+  }
+
+  await logActivity({ req, actor: gate, action: 'User Invited', object: email, after: `${ROLE_LABEL[role]} · ${building_access}` })
+  return Response.json({ ok: true, email })
 }
 
 // Change a user's role, name or building access
@@ -59,6 +69,11 @@ export async function PATCH(req: Request) {
   const body = await req.json().catch(() => ({}))
   const id = String(body.id ?? '')
   if (!id) return Response.json({ error: 'Missing user id' }, { status: 400 })
+
+  const db = createServerClient()
+  const { data: found } = await db.from('profiles').select('*').eq('id', id).maybeSingle()
+  const cur = found as Profile | null
+  if (!cur) return Response.json({ error: 'User not found' }, { status: 404 })
 
   const patch: Record<string, string> = {}
   if (body.role !== undefined) {
@@ -71,10 +86,26 @@ export async function PATCH(req: Request) {
   if (body.full_name !== undefined) patch.full_name = String(body.full_name).trim()
   if (body.building_access !== undefined) patch.building_access = String(body.building_access)
 
-  const db = createServerClient()
-  const { data, error } = await db.from('profiles').update(patch).eq('id', id).select('email').single()
+  const old = (k: string) => String(cur[k as keyof Profile] ?? '')
+  const changed = Object.keys(patch).filter(k => patch[k] !== old(k))
+  if (!changed.length) return Response.json({ ok: true })
+
+  const { error } = await db.from('profiles').update(patch).eq('id', id)
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  await audit(req, gate.full_name || gate.email, 'User Updated', data.email, JSON.stringify(patch))
+
+  const show = (k: string, v: string) => k === 'role' ? ROLE_LABEL[v as Role] ?? v : v
+  const auditId = await logActivity({
+    req, actor: gate, action: 'User Updated', object: cur.email,
+    before: changed.map(k => show(k, old(k))).join(' · '),
+    after: changed.map(k => show(k, patch[k])).join(' · '),
+  })
+  if (changed.includes('role') && id !== gate.id) {
+    await notifyUser(id, {
+      title: 'Your role was changed',
+      body: `${gate.full_name || gate.email} changed your role from ${ROLE_LABEL[cur.role]} to ${ROLE_LABEL[patch.role as Role]}.`,
+      auditId,
+    })
+  }
   return Response.json({ ok: true })
 }
 
@@ -91,6 +122,6 @@ export async function DELETE(req: Request) {
   const { data: p } = await db.from('profiles').select('email').eq('id', id).single()
   const { error } = await db.auth.admin.deleteUser(id)
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  await audit(req, gate.full_name || gate.email, 'User Removed', p?.email ?? id)
+  await logActivity({ req, actor: gate, action: 'User Removed', object: p?.email ?? id })
   return Response.json({ ok: true })
 }

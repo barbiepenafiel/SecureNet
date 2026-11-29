@@ -117,12 +117,4 @@ CREATE OR REPLACE TRIGGER devices_updated_at
 CREATE OR REPLACE TRIGGER alerts_updated_at
   BEFORE UPDATE ON alerts FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- ── Disable RLS for internal tool (enable + add policies if public-facing) ──
-ALTER TABLE devices             DISABLE ROW LEVEL SECURITY;
-ALTER TABLE alerts              DISABLE ROW LEVEL SECURITY;
-ALTER TABLE clients             DISABLE ROW LEVEL SECURITY;
-ALTER TABLE sla_data            DISABLE ROW LEVEL SECURITY;
-ALTER TABLE lifecycle           DISABLE ROW LEVEL SECURITY;
-ALTER TABLE config_backups      DISABLE ROW LEVEL SECURITY;
-ALTER TABLE audit_log           DISABLE ROW LEVEL SECURITY;
-ALTER TABLE maintenance_windows DISABLE ROW LEVEL SECURITY;
+-- (Row-level security: migration_accounts.sql and migration_lockdown.sql)

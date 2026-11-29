@@ -138,6 +138,20 @@ export interface AuditEntry {
   object_name: string
   before_val: string
   after_val: string
+  // supabase/migration_accounts.sql
+  actor_id?: string | null
+  alert_id?: number | null
+}
+
+// A message for one user (table `notifications`, migration_accounts.sql)
+export interface UserNotification {
+  id: number
+  severity: AlertSeverity
+  title: string
+  body: string | null
+  link: string | null
+  audit_id: string | null
+  created_at: string
 }
 
 export interface TrafficSample {

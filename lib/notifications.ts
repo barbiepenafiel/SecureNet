@@ -1,13 +1,20 @@
-// Notification bell data: the rows of the `alerts` table plus each user's
-// read / cleared state (supabase/migration_notifications.sql).
+// Notification bell data, stored in Supabase:
+//   • network alerts: rows of `alerts` plus each user's read / cleared state
+//     (supabase/migration_notifications.sql)
+//   • account notifications: rows of `notifications`, each for one user only
+//     (supabase/migration_accounts.sql)
 import { supabase } from '@/lib/supabase'
-import type { Alert, AlertSeverity } from '@/lib/database.types'
+import type { Alert, AlertSeverity, UserNotification } from '@/lib/database.types'
 
-export interface AppNotification {
-  alert: Alert
+interface State {
+  key: string                   // unique across both kinds: "alert-12", "account-3"
   read: boolean
   cleared: boolean
 }
+export type AppNotification = State & (
+  | { source: 'alert';   item: Alert }
+  | { source: 'account'; item: UserNotification }
+)
 
 export const SEVERITY: Record<AlertSeverity, { label: string; color: string; tint: string }> = {
   crit: { label: 'Critical',    color: 'var(--crit)', tint: 'rgba(220, 38, 38, .10)' },
@@ -15,7 +22,7 @@ export const SEVERITY: Record<AlertSeverity, { label: string; color: string; tin
   info: { label: 'Information', color: 'var(--info)', tint: 'rgba(8, 145, 178, .10)' },
 }
 
-export const MIGRATION_FILE = 'supabase/migration_notifications.sql'
+export const MIGRATION_FILE = 'supabase/migration_accounts.sql'
 
 // The functions/tables are missing until the migration is run
 export function isMissingMigration(err: { code?: string; message?: string } | null | undefined): boolean {
@@ -35,7 +42,7 @@ export interface ListOptions {
 
 // How many notifications match (same filters as listNotifications, without limit/offset)
 export async function countNotifications(opts: ListOptions = {}): Promise<number | null> {
-  const { data, error } = await supabase.rpc('notification_count', {
+  const { data, error } = await supabase.rpc('notification_feed_count', {
     p_before:          opts.before ?? null,
     p_severity:        opts.severity ?? null,
     p_unread_only:     opts.unreadOnly ?? false,
@@ -59,7 +66,7 @@ export interface ListResult {
 }
 
 export async function listNotifications(opts: ListOptions = {}): Promise<ListResult> {
-  const { data, error } = await supabase.rpc('notification_list', {
+  const { data, error } = await supabase.rpc('notification_feed', {
     p_limit:           opts.limit ?? 20,
     p_offset:          opts.offset ?? 0,
     p_before:          opts.before ?? null,
@@ -78,13 +85,16 @@ export async function listNotifications(opts: ListOptions = {}): Promise<ListRes
     if (opts.severity) q = q.eq('severity', opts.severity)
     const { data: rows, error: e2 } = await q
     return {
-      items: opts.unreadOnly ? [] : ((rows ?? []) as Alert[]).map(alert => ({ alert, read: true, cleared: false })),
+      items: opts.unreadOnly ? [] : ((rows ?? []) as Alert[]).map(item => ({ key: `alert-${item.id}`, source: 'alert', item, read: true, cleared: false })),
       missingMigration: true,
       error: e2?.message,
     }
   }
-  const rows = (data ?? []) as { alert: Alert; is_read: boolean; cleared: boolean }[]
-  return { items: rows.map(r => ({ alert: r.alert, read: r.is_read, cleared: r.cleared })), missingMigration: false }
+  const rows = (data ?? []) as { source: 'alert' | 'account'; id: number; item: Alert | UserNotification; is_read: boolean; cleared: boolean }[]
+  return {
+    items: rows.map(r => ({ key: `${r.source}-${r.id}`, source: r.source, item: r.item, read: r.is_read, cleared: r.cleared }) as AppNotification),
+    missingMigration: false,
+  }
 }
 
 export async function unreadCount(): Promise<number | null> {
@@ -105,8 +115,20 @@ async function upsertReads(userId: string, alertIds: number[], clear: boolean) {
   return error
 }
 
-export const markRead  = (userId: string, alertIds: number[]) => upsertReads(userId, alertIds, false)
-export const clearOne  = (userId: string, alertId: number)    => upsertReads(userId, [alertId], true)
+// Row-level security limits this to the user's own rows
+async function updateOwn(userId: string, id: number, clear: boolean) {
+  const now = new Date().toISOString()
+  const { error } = await supabase.from('notifications')
+    .update(clear ? { read_at: now, cleared_at: now } : { read_at: now })
+    .eq('id', id).eq('user_id', userId)
+  return error
+}
+
+const setState = (userId: string, n: AppNotification, clear: boolean) =>
+  n.source === 'alert' ? upsertReads(userId, [n.item.id], clear) : updateOwn(userId, n.item.id, clear)
+
+export const markRead = (userId: string, n: AppNotification) => setState(userId, n, false)
+export const clearOne = (userId: string, n: AppNotification) => setState(userId, n, true)
 
 export async function markAllRead(userId: string) {
   const { error } = await supabase.from('notification_cursor')

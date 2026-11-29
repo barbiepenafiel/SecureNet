@@ -21,7 +21,6 @@ CREATE TABLE IF NOT EXISTS alert_config (
   updated_by       TEXT DEFAULT 'system'
 );
 
-ALTER TABLE alert_config DISABLE ROW LEVEL SECURITY;
 
 -- Seed one row if empty
 INSERT INTO alert_config (cpu_warn_pct, cpu_crit_pct, mem_warn_pct, mem_crit_pct,

@@ -17,7 +17,9 @@ CREATE TABLE IF NOT EXISTS profiles (
 
 -- Create a profile automatically when an account is created.
 -- The very first account becomes Network Admin; everyone after that
--- starts as IT Staff unless a role is passed in the user metadata.
+-- starts as IT Staff. (The role is never read from the sign-up metadata:
+-- the person signing up controls it.) Replaced by migration_accounts.sql —
+-- run that file again if you ever re-run this one.
 CREATE OR REPLACE FUNCTION handle_new_user()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -29,10 +31,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM profiles) THEN
     new_role := 'net_admin';
   ELSE
-    new_role := COALESCE(NEW.raw_user_meta_data->>'role', 'it_staff');
-    IF new_role NOT IN ('net_admin', 'it_staff') THEN
-      new_role := 'it_staff';
-    END IF;
+    new_role := 'it_staff';
   END IF;
 
   INSERT INTO profiles (id, email, full_name, role, building_access)
@@ -41,7 +40,7 @@ BEGIN
     NEW.email,
     COALESCE(NEW.raw_user_meta_data->>'full_name', split_part(NEW.email, '@', 1)),
     new_role,
-    COALESCE(NEW.raw_user_meta_data->>'building_access', 'All sites')
+    'All sites'
   )
   ON CONFLICT (id) DO NOTHING;
   RETURN NEW;

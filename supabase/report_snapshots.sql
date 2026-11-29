@@ -20,5 +20,3 @@ CREATE TABLE IF NOT EXISTS report_snapshots (
 );
 
 CREATE INDEX IF NOT EXISTS report_snapshots_generated_at_idx ON report_snapshots(generated_at DESC);
-
-ALTER TABLE report_snapshots DISABLE ROW LEVEL SECURITY;

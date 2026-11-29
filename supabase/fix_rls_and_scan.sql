@@ -32,14 +32,4 @@ CREATE TABLE IF NOT EXISTS traffic_samples (
 );
 CREATE INDEX IF NOT EXISTS traffic_samples_sampled_at_idx ON traffic_samples(sampled_at DESC);
 
--- 4. Disable RLS on every table so the dashboard can read without policies
-ALTER TABLE devices             DISABLE ROW LEVEL SECURITY;
-ALTER TABLE alerts              DISABLE ROW LEVEL SECURITY;
-ALTER TABLE clients             DISABLE ROW LEVEL SECURITY;
-ALTER TABLE sla_data            DISABLE ROW LEVEL SECURITY;
-ALTER TABLE scan_results        DISABLE ROW LEVEL SECURITY;
-ALTER TABLE traffic_samples     DISABLE ROW LEVEL SECURITY;
-ALTER TABLE audit_log           DISABLE ROW LEVEL SECURITY;
-ALTER TABLE config_backups      DISABLE ROW LEVEL SECURITY;
-ALTER TABLE lifecycle           DISABLE ROW LEVEL SECURITY;
-ALTER TABLE maintenance_windows DISABLE ROW LEVEL SECURITY;
+-- (Row-level security: migration_accounts.sql and migration_lockdown.sql)

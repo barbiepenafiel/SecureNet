@@ -41,6 +41,30 @@ Each file is safe to run more than once.
 | `supabase/migration_snmp_status.sql` | Shows why a device isn't answering SNMP: unreachable, disabled, authentication failed or timeout. |
 | `supabase/migration_agent_watchdog.sql` | Optional. Raises a critical alert if the agent stops reporting for 3 minutes. |
 | `supabase/migration_objectives.sql` | **Required for:** alert thresholds (CPU, memory, flapping, grace period), topology links, email recipients and delivery tracking, fast availability reports. |
+| `supabase/migration_accounts.sql` | **Required.** Only Network Admins can create accounts; account states (email verified, password set), user notifications, activity log links, row-level security on alerts and the activity log. Run after `roles.sql`, `migration_notifications.sql` and `migration_objectives.sql`. |
+| `supabase/migration_lockdown.sql` | **Required.** Row-level security on the remaining tables (config backups, status events, reports, scans, traffic, maintenance …). Run after `migration_accounts.sql`. |
+
+### 1b. Account emails (Supabase → Authentication)
+
+Invitations (which verify the email) and password resets are sent by Supabase Auth, not by the agent.
+
+| Setting | Value |
+|---|---|
+| Emails → SMTP Settings | Turn on custom SMTP. (Supabase's built-in sender only delivers to members of the Supabase project, a few per hour.) For Gmail: host `smtp.gmail.com`, port `587`, an App Password, sender name `SecureNet`. |
+| URL Configuration → Site URL | `https://securenet-khaki.vercel.app` (no slash at the end; the email links use it) |
+| URL Configuration → Redirect URLs | `https://securenet-khaki.vercel.app/**` and, for development, `http://localhost:3001/**` |
+| Sign In / Providers | **Allow new users to sign up** off (the database refuses them anyway). Email: **Confirm email** on. Minimum password length `8`, letters and digits. **Secure password change** on. |
+| Emails → Templates | Paste the two files in `supabase/email-templates/`. With Supabase's default templates the pages still work, but a link must be opened in the browser that requested it, and mail scanners can use it up. |
+
+The links go to the Site URL. To try one on `localhost`, change the start of its address to
+`http://localhost:3001` before opening it.
+
+Who gets in: only people a Network Admin adds in Settings → Roles & Access. They verify their email with the
+invitation link and choose a password; until then the database refuses them the network data. Accounts cannot
+be added in the Supabase dashboard either: the database rejects anyone who was not invited here.
+
+Optional: `NEXT_PUBLIC_SITE_URL` on Vercel fixes the address used in invitations (otherwise it is the address
+the admin is using).
 
 ### 2. Dashboard (Vercel)
 

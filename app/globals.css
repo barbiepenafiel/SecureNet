@@ -413,6 +413,10 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 /* History page */
 .notif-list.page { overflow: visible; }
 .notif-list.page .notif-item { padding: 14px 18px; }
+/* Activity log: "before → after" line */
+.activity-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+.activity-change .activity-before { color: var(--text3); min-width: 0; }
+.activity-change .activity-after { color: var(--accent2); min-width: 0; }
 .notif-page-tabs { margin: 0; padding: 0 16px; }
 .notif-page-tabs .tab { background: none; border: 0; border-bottom: 2px solid transparent; font-family: inherit; }
 .notif-page-tabs .tab.active { border-bottom-color: var(--accent); }

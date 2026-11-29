@@ -78,25 +78,26 @@ export default function NotificationsPage() {
     const soon = () => { if (t) clearTimeout(t); t = setTimeout(reload, 500) }
     const ch = supabase.channel('notif-history')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, soon)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, soon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notification_reads', filter: `user_id=eq.${userId}` }, soon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notification_cursor', filter: `user_id=eq.${userId}` }, soon)
       .subscribe()
     return () => { supabase.removeChannel(ch); if (t) clearTimeout(t) }
   }, [userId, reload])
 
-  async function handleRead(id: number) {
+  async function handleRead(target: AppNotification) {
     if (!userId) return
-    if (items.some(n => n.alert.id === id && !n.read)) setCount(c => Math.max(0, c - 1))
-    setItems(prev => filter === 'unread' ? prev.filter(n => n.alert.id !== id) : prev.map(n => n.alert.id === id ? { ...n, read: true } : n))
-    const err = await markRead(userId, [id])
+    if (items.some(n => n.key === target.key && !n.read)) setCount(c => Math.max(0, c - 1))
+    setItems(prev => filter === 'unread' ? prev.filter(n => n.key !== target.key) : prev.map(n => n.key === target.key ? { ...n, read: true } : n))
+    const err = await markRead(userId, target)
     if (err) { setError(err.message); reload() }
   }
 
-  async function handleClear(id: number) {
+  async function handleClear(target: AppNotification) {
     if (!userId) return
-    if (items.some(n => n.alert.id === id && !n.read)) setCount(c => Math.max(0, c - 1))
-    setItems(prev => showCleared ? prev.map(n => n.alert.id === id ? { ...n, read: true, cleared: true } : n) : prev.filter(n => n.alert.id !== id))
-    const err = await clearOne(userId, id)
+    if (items.some(n => n.key === target.key && !n.read)) setCount(c => Math.max(0, c - 1))
+    setItems(prev => showCleared ? prev.map(n => n.key === target.key ? { ...n, read: true, cleared: true } : n) : prev.filter(n => n.key !== target.key))
+    const err = await clearOne(userId, target)
     if (err) { setError(err.message); reload() }
   }
 
@@ -115,7 +116,7 @@ export default function NotificationsPage() {
         <div>
           <div>Notification history</div>
           <div style={{ fontSize: 12, fontWeight: 400, color: 'var(--text3)', marginTop: 2 }}>
-            Network events from the monitoring agent · {count} unread
+            Network alerts and your account notifications · {count} unread
           </div>
         </div>
         <div className="card-header-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', marginLeft: 'auto' }}>
@@ -151,7 +152,7 @@ export default function NotificationsPage() {
           <div className="notif-empty">{filter === 'unread' ? 'You’re all caught up.' : 'No notifications match this filter.'}</div>
         )}
         {items.map(n => (
-          <NotificationItem key={n.alert.id} n={n} canChange={!missing} onRead={handleRead} onClear={handleClear} />
+          <NotificationItem key={n.key} n={n} canChange={!missing} onRead={handleRead} onClear={handleClear} />
         ))}
       </div>
 

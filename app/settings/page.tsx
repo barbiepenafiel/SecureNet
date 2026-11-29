@@ -7,7 +7,7 @@ import type { AlertConfig, MaintenanceWindow } from '@/lib/database.types'
 import { useAuth } from '@/components/AuthProvider'
 import ManageSection from '@/components/ManageSection'
 import { useBuildings } from '@/lib/buildings'
-import { ROLE_LABEL, type Profile, type Role } from '@/lib/roles'
+import { ROLE_LABEL, accountState, type AccountState, type Profile, type Role } from '@/lib/roles'
 
 type SettingsTab = 'notif' | 'roles' | 'manage' | 'maint'
 const SETTINGS_TABS: SettingsTab[] = ['notif', 'roles', 'manage', 'maint']
@@ -91,9 +91,9 @@ function RecipientsPanel() {
 }
 
 
-function AddUserModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+function AddUserModal({ onClose, onSaved }: { onClose: () => void; onSaved: (email: string) => void }) {
   const { names: buildingNames } = useBuildings()
-  const [form, setForm] = useState({ full_name: '', email: '', password: '', role: 'it_staff' as Role, building_access: 'All sites' })
+  const [form, setForm] = useState({ full_name: '', email: '', role: 'it_staff' as Role, building_access: 'All sites' })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -107,13 +107,13 @@ function AddUserModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     const d = await res.json().catch(() => ({}))
     setSaving(false)
     if (!res.ok) { setError(d.error ?? 'Failed to add user'); return }
-    onSaved(); onClose()
+    onSaved(d.email ?? form.email); onClose()
   }
 
   return (
     <Modal title="Add User" onClose={onClose}
       footer={<><button suppressHydrationWarning className="btn" onClick={onClose}>Cancel</button>
-        <button suppressHydrationWarning className="btn btn-primary" onClick={save} disabled={saving}>{saving ? 'Adding…' : 'Add User'}</button></>}
+        <button suppressHydrationWarning className="btn btn-primary" onClick={save} disabled={saving}>{saving ? 'Sending…' : 'Send Invitation'}</button></>}
     >
       <div className="form-row">
         <div className="form-group"><label className="form-label">Full Name</label><input suppressHydrationWarning className="form-input" value={form.full_name} onChange={set('full_name')} /></div>
@@ -132,10 +132,13 @@ function AddUserModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =
           </select>
         </div>
       </div>
-      <div className="form-group">
-        <label className="form-label">Temporary Password (min. 8 characters)</label>
-        <input suppressHydrationWarning className="form-input" type="text" autoComplete="off" value={form.password} onChange={set('password')} />
-        <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 4 }}>Give this to the user so they can sign in.</div>
+      <div style={{ fontSize: 12, color: 'var(--text2)', background: 'var(--surface2)', padding: 10, borderRadius: 6, marginBottom: 10 }}>
+        <strong>What happens next</strong>
+        <ol style={{ margin: '4px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
+          <li>The user gets an email with a link that works once.</li>
+          <li>Opening it verifies their email address.</li>
+          <li>They choose their own password, then can use SecureNet.</li>
+        </ol>
       </div>
       <div style={{ fontSize: 12, color: 'var(--text2)', background: 'var(--surface2)', padding: 10, borderRadius: 6 }}>
         <strong>{ROLE_LABEL.net_admin}:</strong> full access, including settings, users, devices and config backups.<br />
@@ -155,6 +158,12 @@ function timeAgo(iso: string | null) {
   return `${Math.floor(s / 86400)}d ago`
 }
 
+const STATE_CHIP: Record<AccountState, { label: string; cls: string }> = {
+  active:       { label: 'Active',               cls: 'chip-ok' },
+  unverified:   { label: 'Email not verified',   cls: 'chip-off' },
+  set_password: { label: 'Password not set',     cls: 'chip-warn' },
+}
+
 function UsersPanel() {
   const { names: buildingNames } = useBuildings()
   const { profile: me } = useAuth()
@@ -162,6 +171,8 @@ function UsersPanel() {
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   async function load() {
     const res = await fetch('/api/users')
@@ -170,7 +181,25 @@ function UsersPanel() {
     else setMsg(d.error ?? 'Could not load users — run supabase/roles.sql first.')
     setLoading(false)
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    load()
+    // Finishing the setup notifies the admin, so refresh then
+    const ch = supabase.channel('users-panel')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, () => load())
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [])
+
+  // Send the setup email again
+  async function resend(u: Profile) {
+    setMsg(null); setNote(null); setBusyId(u.id)
+    const res = await fetch('/api/users/resend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: u.id }) })
+    const d = await res.json().catch(() => ({}))
+    setBusyId(null)
+    if (!res.ok) setMsg(d.error ?? 'That did not work. Try again.')
+    else setNote(`Setup email sent to ${u.email}.`)
+    load()
+  }
 
   async function update(id: string, patch: Partial<Profile>) {
     const res = await fetch('/api/users', {
@@ -197,18 +226,21 @@ function UsersPanel() {
           <button className="btn btn-primary btn-sm" onClick={() => setAdding(true)} suppressHydrationWarning>+ Add User</button>
         </div>
       </div>
-      {msg && <div style={{ padding: '10px 16px', color: 'var(--crit)', fontSize: 13 }}>{msg}</div>}
+      {msg && <div role="alert" style={{ padding: '10px 16px', color: 'var(--crit)', fontSize: 13 }}>{msg}</div>}
+      {note && <div role="status" style={{ padding: '10px 16px', color: 'var(--ok)', fontSize: 13 }}>✓ {note}</div>}
       <div style={{ overflowX: 'auto' }}>
         <table className="tbl">
-          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Building Access</th><th>Last Login</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Role</th><th>Building Access</th><th>Last Login</th><th></th></tr></thead>
           <tbody>
-            {loading && <tr><td colSpan={6} style={{ color: 'var(--text3)' }}>Loading…</td></tr>}
+            {loading && <tr><td colSpan={7} style={{ color: 'var(--text3)' }}>Loading…</td></tr>}
             {!loading && users.map(u => {
               const isMe = u.id === me?.id
+              const state = accountState(u)
               return (
                 <tr key={u.id}>
                   <td><strong>{u.full_name || '—'}</strong>{isMe && <span style={{ fontSize: 11, color: 'var(--text3)' }}> (you)</span>}</td>
                   <td style={{ fontSize: 12 }}>{u.email}</td>
+                  <td><span className={`chip ${STATE_CHIP[state].cls}`}>{STATE_CHIP[state].label}</span></td>
                   <td>
                     <select suppressHydrationWarning className="form-select" style={{ width: 'auto', padding: '3px 6px', fontSize: 12 }}
                       value={u.role} disabled={isMe} onChange={e => update(u.id, { role: e.target.value as Role })}>
@@ -223,14 +255,21 @@ function UsersPanel() {
                     </select>
                   </td>
                   <td style={{ fontSize: 12, color: 'var(--text3)' }}>{timeAgo(u.last_login)}</td>
-                  <td>{!isMe && <button className="btn btn-sm" style={{ color: 'var(--crit)' }} onClick={() => remove(u)} suppressHydrationWarning>Remove</button>}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {state !== 'active' && <><button className="btn btn-sm" disabled={busyId === u.id} onClick={() => resend(u)} suppressHydrationWarning>{busyId === u.id ? 'Sending…' : 'Resend email'}</button>{' '}</>}
+                    {!isMe && <button className="btn btn-sm" style={{ color: 'var(--crit)' }} onClick={() => remove(u)} suppressHydrationWarning>Remove</button>}
+                  </td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       </div>
-      {adding && <AddUserModal onClose={() => setAdding(false)} onSaved={load} />}
+      {adding && <AddUserModal onClose={() => setAdding(false)} onSaved={email => {
+        setMsg(null)
+        setNote(`Invitation sent to ${email}. They need to open the link, verify their email and choose a password. Until then they can't use SecureNet.`)
+        load()
+      }} />}
     </div>
   )
 }
@@ -322,8 +361,6 @@ export default function SettingsPage() {
     const t = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null
     if (t && SETTINGS_TABS.includes(t)) setTab(t)
   }, [])
-  const { profile } = useAuth()
-  const myName = profile?.full_name || profile?.email || 'Unknown'
   const [cfg,         setCfg]      = useState(DEFAULT_CFG)
   const [cfgSaving,   setCfgSaving] = useState(false)
   const [cfgMsg,      setCfgMsg]   = useState<string | null>(null)
@@ -350,12 +387,7 @@ export default function SettingsPage() {
     const res = await fetch('/api/alert-config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...cfg, updated_by: myName }),
-    })
-    await supabase.from('audit_log').insert({
-      user_name: myName, user_ip: 'browser',
-      action: 'Threshold Changed', object_name: 'Alert thresholds',
-      before_val: 'old', after_val: JSON.stringify(cfg),
+      body: JSON.stringify(cfg),      // the server writes the activity log
     })
     setCfgSaving(false)
     setCfgMsg(res.ok ? '✓ Thresholds saved.' : '✗ Failed — run supabase/migration_objectives.sql first.')

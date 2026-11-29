@@ -1,9 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { createClient } from '@supabase/supabase-js'
-import { isAdminOnlyPath } from '@/lib/roles'
+import { accountState, isAdminOnlyPath, type Profile } from '@/lib/roles'
 
+// Signed out only (a signed-in user is sent to the dashboard)
 const PUBLIC_PATHS = ['/login']
+// Signed in or not: each shows its own "link expired / not valid" state
+const isOpenPath = (path: string) =>
+  path === '/forgot-password' || path === '/set-password' || path.startsWith('/auth/confirm/')
 
 export async function middleware(req: NextRequest) {
   let res = NextResponse.next({ request: req })
@@ -30,35 +34,47 @@ export async function middleware(req: NextRequest) {
   const isApi = path.startsWith('/api/')
   const isPublic = PUBLIC_PATHS.includes(path)
 
+  // Redirects keep a session cookie that was refreshed above
+  const redirect = (pathname: string, search = '') => {
+    const url = req.nextUrl.clone()
+    url.pathname = pathname
+    url.search = search
+    const r = NextResponse.redirect(url)
+    res.cookies.getAll().forEach(c => r.cookies.set(c))
+    return r
+  }
+
+  if (isOpenPath(path)) return res
+
   if (!user) {
     if (isPublic) return res
     if (isApi) return NextResponse.json({ error: 'Not signed in' }, { status: 401 })
-    const url = req.nextUrl.clone()
-    url.pathname = '/login'
-    url.search = path === '/' ? '' : `?next=${encodeURIComponent(path)}`
-    return NextResponse.redirect(url)
+    return redirect('/login', path === '/' ? '' : `?next=${encodeURIComponent(path)}`)
   }
 
-  if (isPublic) {
-    const url = req.nextUrl.clone()
-    url.pathname = '/'
-    url.search = ''
-    return NextResponse.redirect(url)
+  const db = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    { auth: { persistSession: false } },
+  )
+  const { data, error } = await db.from('profiles').select('*').eq('id', user.id).maybeSingle()
+  if (error) {
+    // Can't tell whether this account may come in: don't let it in
+    return isApi
+      ? NextResponse.json({ error: 'Could not check your account. Try again.' }, { status: 503 })
+      : new NextResponse('SecureNet could not check your account. Reload the page to try again.', { status: 503 })
+  }
+  const profile = data as Profile | null
+  const state = profile ? accountState(profile) : 'unverified'
+
+  if (state !== 'active') {
+    if (isApi) return NextResponse.json({ error: 'Your account is not active yet' }, { status: 403 })
+    const home = state === 'set_password' ? '/set-password' : '/no-access'
+    return path === home ? res : redirect(home)
   }
 
-  if (isAdminOnlyPath(path)) {
-    const db = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-    )
-    const { data } = await db.from('profiles').select('role').eq('id', user.id).single()
-    if (data?.role !== 'net_admin') {
-      const url = req.nextUrl.clone()
-      url.pathname = '/'
-      url.search = '?denied=1'
-      return NextResponse.redirect(url)
-    }
-  }
+  if (isPublic || path === '/no-access') return redirect('/')
+  if (isAdminOnlyPath(path) && profile?.role !== 'net_admin') return redirect('/', '?denied=1')
 
   return res
 }

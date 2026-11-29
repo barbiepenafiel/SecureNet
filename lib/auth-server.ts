@@ -2,7 +2,7 @@
 import { cookies } from 'next/headers'
 import { createServerClient as createSsrClient } from '@supabase/ssr'
 import { createServerClient } from '@/lib/supabase'
-import { can, type Permission, type Profile } from '@/lib/roles'
+import { accountState, can, type Permission, type Profile } from '@/lib/roles'
 
 export async function getCurrentProfile(): Promise<Profile | null> {
   const cookieStore = await cookies()
@@ -29,6 +29,9 @@ export async function getCurrentProfile(): Promise<Profile | null> {
 export async function requirePermission(perm?: Permission): Promise<Profile | Response> {
   const profile = await getCurrentProfile()
   if (!profile) return Response.json({ error: 'Not signed in' }, { status: 401 })
+  if (accountState(profile) !== 'active') {
+    return Response.json({ error: 'Your account is not active yet' }, { status: 403 })
+  }
   if (perm && !can(profile.role, perm)) {
     return Response.json({ error: 'You do not have permission to do this' }, { status: 403 })
   }

@@ -14,8 +14,8 @@ const DROPDOWN_LIMIT = 15
 const POLL_MS = 30_000          // backup in case Realtime isn't enabled
 
 // Bell in the top bar: red badge with the unread count, dropdown with the
-// latest notifications. Notifications are the monitoring agent's alerts
-// (table `alerts`); read / cleared state is saved per user.
+// latest notifications: the monitoring agent's alerts and the user's own
+// account notifications. Read / cleared state is saved per user.
 export default function NotificationBell() {
   const { profile } = useAuth()
   const userId = profile?.id ?? null
@@ -65,6 +65,18 @@ export default function NotificationBell() {
         reloadSoon()
       })
       .subscribe()
+    // Account notifications for this user (the database sends nobody else's)
+    const ownCh = supabase
+      .channel(`notif-bell-own-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, payload => {
+        if (payload.eventType === 'INSERT') {
+          setRing(true)
+          setTimeout(() => setRing(false), 1200)
+        }
+        reloadSoon()
+      })
+      // Connected, or connected again: pick up anything missed meanwhile
+      .subscribe(status => { if (status === 'SUBSCRIBED') reloadSoon() })
     // Read / cleared in another tab or on another device
     const stateCh = supabase
       .channel(`notif-bell-state-${userId}`)
@@ -74,6 +86,7 @@ export default function NotificationBell() {
     const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, POLL_MS)
     return () => {
       supabase.removeChannel(alertsCh)
+      supabase.removeChannel(ownCh)
       supabase.removeChannel(stateCh)
       clearInterval(poll)
       if (debounce.current) clearTimeout(debounce.current)
@@ -100,23 +113,23 @@ export default function NotificationBell() {
     }
   }, [open])
 
-  async function handleRead(id: number) {
+  async function handleRead(target: AppNotification) {
     if (!userId) return
-    const wasUnread = items.some(n => n.alert.id === id && !n.read)
+    const wasUnread = items.some(n => n.key === target.key && !n.read)
     setItems(prev => tab === 'unread'
-      ? prev.filter(n => n.alert.id !== id)
-      : prev.map(n => n.alert.id === id ? { ...n, read: true } : n))
+      ? prev.filter(n => n.key !== target.key)
+      : prev.map(n => n.key === target.key ? { ...n, read: true } : n))
     if (wasUnread) setCount(c => Math.max(0, c - 1))
-    const err = await markRead(userId, [id])
+    const err = await markRead(userId, target)
     if (err) { setError(err.message); load() }
   }
 
-  async function handleClear(id: number) {
+  async function handleClear(target: AppNotification) {
     if (!userId) return
-    const wasUnread = items.some(n => n.alert.id === id && !n.read)
-    setItems(prev => prev.filter(n => n.alert.id !== id))
+    const wasUnread = items.some(n => n.key === target.key && !n.read)
+    setItems(prev => prev.filter(n => n.key !== target.key))
     if (wasUnread) setCount(c => Math.max(0, c - 1))
-    const err = await clearOne(userId, id)
+    const err = await clearOne(userId, target)
     if (err) { setError(err.message); load() } else reloadSoon()   // fill the freed slot
   }
 
@@ -187,7 +200,7 @@ export default function NotificationBell() {
             </div>
           )}
           {items.map(n => (
-            <NotificationItem key={n.alert.id} n={n} compact canChange={!missing}
+            <NotificationItem key={n.key} n={n} compact canChange={!missing}
               onRead={handleRead} onClear={handleClear} />
           ))}
         </div>

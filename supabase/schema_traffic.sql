@@ -18,5 +18,3 @@ CREATE INDEX IF NOT EXISTS traffic_samples_time        ON traffic_samples (sampl
 -- Enable pg_cron extension in Supabase dashboard first, then uncomment:
 -- SELECT cron.schedule('delete-old-traffic', '0 * * * *',
 --   $$DELETE FROM traffic_samples WHERE sampled_at < NOW() - INTERVAL '7 days'$$);
-
-ALTER TABLE traffic_samples DISABLE ROW LEVEL SECURITY;
