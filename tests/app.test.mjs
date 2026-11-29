@@ -9,6 +9,8 @@ import { dedupe, mergeLive, rowFromNotification, subscribeNotifications } from '
 import { EVENTS } from '../lib/events.ts'
 import { fromEmailLink } from '../lib/session-kind.ts'
 import { authError, inviteError } from '../lib/auth-errors.ts'
+import { gated } from '../lib/gated.ts'
+import { SessionCache, TIMED_OUT, isUnavailable, within } from '../lib/session-cache.ts'
 import { createDb } from './helpers/db.mjs'
 
 // ── Account states → pages ───────────────────────────────────
@@ -147,5 +149,69 @@ test('email templates open the app’s own pages and carry only the one-time has
     const s = fs.readFileSync(`supabase/email-templates/${f}.html`, 'utf8')
     assert.ok(s.includes(`{{ .SiteURL }}/auth/confirm/${flow}?token_hash={{ .TokenHash }}`), f)
     assert.ok(!/\{\{ \.(Token|Password|Data)[ .}]/.test(s), f)
+  }
+})
+
+// ── Load on the database ─────────────────────────────────────
+const tick = () => new Promise(r => setImmediate(r))
+
+test('a burst of changes causes few reloads, never two at once, and the last one counts', async ctx => {
+  ctx.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let runs = 0, now = 0, most = 0, finish
+  const go = gated(() => { runs++; now++; most = Math.max(most, now); return new Promise(r => { finish = () => { now--; r() } }) }, 5000)
+  go(); go(); go()
+  assert.equal(runs, 1, 'the first runs at once')
+  for (let i = 0; i < 50; i++) { go(); ctx.mock.timers.tick(1000) }
+  assert.equal(runs, 1, 'a slow reload is not joined by others')
+  finish(); await tick()
+  ctx.mock.timers.tick(4999); assert.equal(runs, 1)
+  ctx.mock.timers.tick(1); assert.equal(runs, 2, 'the changes meanwhile cause one more')
+  finish(); await tick()
+  ctx.mock.timers.tick(60000); assert.equal(runs, 2, 'nothing changed, nothing runs')
+  // changes that never stop still get through
+  for (let s = 0; s < 60; s++) { go(); ctx.mock.timers.tick(1000); finish?.(); await tick() }
+  assert.ok(runs >= 10 && runs <= 15, `about one per 5 s (${runs})`)
+  assert.equal(most, 1)
+  const before = runs
+  go(); go.cancel(); go(); ctx.mock.timers.tick(60000); await tick()
+  assert.ok(runs <= before + 1, 'stops after cancel')
+})
+
+test('a failed reload does not block the next one; hidden tabs do not reload', async ctx => {
+  ctx.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  let runs = 0, visible = true
+  const go = gated(() => { runs++; throw new Error('x') }, 1000, () => visible)
+  go(); await tick(); ctx.mock.timers.tick(1000)
+  go(); await tick(); assert.equal(runs, 2)
+  visible = false; ctx.mock.timers.tick(5000); go(); await tick(); assert.equal(runs, 2)
+  visible = true; go(); await tick(); assert.equal(runs, 3)
+})
+
+test('account checks are reused for 10 s, only for the same verified token', () => {
+  const c = new SessionCache(), t0 = 1_000_000_000_000, far = t0 / 1000 + 3600
+  c.set('tok', 'net_admin', far, t0)
+  assert.equal(c.get('tok', t0 + 9_999), 'net_admin')
+  assert.equal(c.get('tok', t0 + 10_000), null)
+  assert.equal(c.get('tok2', t0), null)
+  c.set('old', 'it_staff', t0 / 1000 + 3, t0)
+  assert.equal(c.get('old', t0 + 3_000), null, 'never longer than the token itself')
+  c.set('none', 'it_staff', undefined, t0)
+  assert.equal(c.get('none', t0), null)
+  for (let i = 0; i < 600; i++) c.set('x' + i, 'it_staff', far, t0)
+  assert.equal(c.get('x0', t0), null, 'bounded')
+})
+
+test('a database that does not answer is not "signed out"', async () => {
+  for (const e of [{ name: 'AuthRetryableFetchError', status: 0 }, { name: 'TimeoutError' }, { status: 503 }, { status: 429 }]) assert.equal(isUnavailable(e), true)
+  for (const e of [null, undefined, { name: 'AuthSessionMissingError', status: 400 }, { name: 'AuthApiError', status: 403 }]) assert.equal(isUnavailable(e), false)
+  assert.equal(await within(1000, Promise.resolve(5)), 5)
+  assert.equal(await within(10, new Promise(() => {})), TIMED_OUT)
+})
+
+test('pages do not reload directly on every row change', () => {
+  for (const [p, s] of source) {
+    // Small settings tables that rarely change may reload directly
+    for (const m of s.matchAll(/table: '(devices|alerts|status_events|traffic_samples|agent_status)' \}, (load\w*|fetchCount)\)/g)) assert.fail(`${p}: ${m[0]}`)
+    for (const m of s.matchAll(/setInterval\([^\n]*(load|fetch|refresh)[^\n]*, ([1-9]|10)_000\)/gi)) assert.fail(`${p}: ${m[0]}`)
   }
 })

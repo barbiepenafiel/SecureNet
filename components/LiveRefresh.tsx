@@ -1,22 +1,19 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 
 // Keeps a server-rendered page current without a manual refresh:
 // re-renders when any of the given tables change (Supabase realtime), and
 // every `intervalMs` as a fallback in case realtime isn't enabled for a table.
-export default function LiveRefresh({ tables, intervalMs = 5_000 }: { tables: string[]; intervalMs?: number }) {
+// Re-rendering runs the page's queries again, so it happens at most every 5 s.
+export default function LiveRefresh({ tables, intervalMs = 30_000 }: { tables: string[]; intervalMs?: number }) {
   const router = useRouter()
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
-    // Several rows often change together — refresh once
-    const refresh = () => {
-      if (pending.current) return
-      pending.current = setTimeout(() => { pending.current = null; router.refresh() }, 1000)
-    }
+    const refresh = gated(() => router.refresh(), 5_000, tabVisible)
 
     const ch = supabase.channel(`live-refresh-${tables.join('-')}`)
     for (const table of tables) {
@@ -24,14 +21,12 @@ export default function LiveRefresh({ tables, intervalMs = 5_000 }: { tables: st
     }
     ch.subscribe()
 
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') router.refresh()
-    }, intervalMs)
+    const timer = setInterval(refresh, intervalMs)
 
     return () => {
       supabase.removeChannel(ch)
       clearInterval(timer)
-      if (pending.current) clearTimeout(pending.current)
+      refresh.cancel()
     }
   }, [router, tables, intervalMs])
 

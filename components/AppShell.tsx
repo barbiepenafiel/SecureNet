@@ -6,7 +6,6 @@ import Sidebar from '@/components/Sidebar'
 import TopbarShell from '@/components/TopbarShell'
 import ShellModals from '@/components/ShellModals'
 import AIInsightsButton from '@/components/AIInsightsButton'
-import PingMonitor from '@/components/PingMonitor'
 
 // The sign-in and account pages render on their own; every other page gets the full app frame.
 // Navigation: full sidebar on desktop, an icon rail on tablets and a slide-in
@@ -38,7 +37,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           <div className="content">{children}</div>
         </div>
       </div>
-      <PingMonitor />
       <ShellModals />
       <AIInsightsButton />
     </>

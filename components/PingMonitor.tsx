@@ -47,6 +47,7 @@ export default function PingMonitor() {
   const [agentOffline, setAgentOffline] = useState(false)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const pingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const agentDoesSnmp = useRef(false)
 
   // ── Online/offline check every 15 s (the server creates the alerts) ──
   async function runMonitor() {
@@ -63,6 +64,7 @@ export default function PingMonitor() {
       setDownCount(results.filter(r => !r.up && !r.skipped && r.streak >= threshold).length)
       // Hosted dashboard: the campus agent does the checking — say so when it stops reporting
       setAgentOffline(data.agentOnline === false)
+      agentDoesSnmp.current = data.agent === true
       setLastRun(new Date())
     } catch { /* silent background task */ }
   }
@@ -140,7 +142,8 @@ export default function PingMonitor() {
       }
 
       // ── 5. Poll SNMP for uptime/CPU/mem on all devices ──
-      fetch('/api/snmp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      //    (only without an agent: with one, the server has nothing to poll)
+      if (!agentDoesSnmp.current) fetch('/api/snmp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
         .catch(() => {})
 
       // (The daily report snapshot is made and emailed by the agent — poller/notify.js)

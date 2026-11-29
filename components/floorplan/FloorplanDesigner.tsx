@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import type { Device } from '@/lib/database.types'
 import { useAuth } from '@/components/AuthProvider'
 import { useBuildings } from '@/lib/buildings'
@@ -228,12 +229,12 @@ export default function FloorplanDesigner() {
   }, [])
   useEffect(() => {
     loadDevices()
-    let t: ReturnType<typeof setTimeout> | null = null
+    const go = gated(loadDevices, 5_000, tabVisible)
     const ch = supabase.channel(`fp-devices-${uid()}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, () => { if (t) clearTimeout(t); t = setTimeout(loadDevices, 800) })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, go)
       .subscribe()
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') loadDevices() }, 20_000)
-    return () => { supabase.removeChannel(ch); clearInterval(poll); if (t) clearTimeout(t) }
+    const poll = setInterval(go, 30_000)
+    return () => { supabase.removeChannel(ch); clearInterval(poll); go.cancel() }
   }, [loadDevices])
   const devMap = useMemo(() => new Map(devices.map(d => [d.id, d])), [devices])
   // Where each device is placed (any floor)

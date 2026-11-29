@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import type { Alert, ScanResult } from '@/lib/database.types'
 import { alertDetails } from '@/lib/alert-details'
 
@@ -10,7 +11,7 @@ type Conn = 'connecting' | 'live' | 'reconnecting'
 
 const MAX_ROWS     = 4                       // same size as before
 const WINDOW_MS    = 24 * 60 * 60 * 1000     // alerts from the last 24 h
-const POLL_MS      = 5_000                   // safety net if a realtime event is missed
+const POLL_MS      = 30_000                  // safety net if a realtime event is missed
 const NEW_HIGHLIGHT_MS = 6_000               // briefly highlight alerts that just arrived
 
 // "Today 6:45:12 PM" / "Yesterday 2:20:03 PM" / "Nov 9, 3:58:41 PM"
@@ -112,12 +113,13 @@ export default function RecentAlertsCard() {
     let retry: ReturnType<typeof setTimeout> | null = null
     let attempt = 0
     let stopped = false
+    const reload = gated(loadAlerts, 3_000, tabVisible)      // alerts come in bursts
 
     const onChange = (payload: { eventType: string; new: Partial<Alert>; old: Partial<Alert> }) => {
       if (payload.eventType === 'DELETE') {
         const id = payload.old.id
         setAlerts(prev => prev.filter(a => a.id !== id))
-        loadAlerts()                       // refill the list and the count
+        reload()                           // refill the list and the count
         return
       }
       const row = payload.new as Alert
@@ -130,7 +132,7 @@ export default function RecentAlertsCard() {
       } else if (payload.eventType === 'UPDATE') {
         // e.g. an offline alert was resolved because the device came back
         setAlerts(prev => merge(prev.map(a => (a.id === row.id ? { ...a, ...row } : a))).slice(0, MAX_ROWS))
-        loadAlerts()                       // keep the open count exact
+        reload()                           // keep the open count exact
       }
     }
 
@@ -174,7 +176,7 @@ export default function RecentAlertsCard() {
     document.addEventListener('visibilitychange', resync)
 
     // Safety net: realtime can silently miss events (e.g. not enabled for a
-    // table yet), so reload every few seconds as well. Also refreshes scans.
+    // table yet), so reload now and then as well. Also refreshes scans.
     const poll = setInterval(() => {
       if (document.visibilityState !== 'visible') return
       loadAlerts(); loadScans()
@@ -204,6 +206,7 @@ export default function RecentAlertsCard() {
 
     return () => {
       stopped = true
+      reload.cancel()
       clearInterval(poll)
       if (retry) clearTimeout(retry)
       if (channel) supabase.removeChannel(channel)
@@ -226,7 +229,7 @@ export default function RecentAlertsCard() {
         <span
           title={conn === 'live'
             ? 'Connected — new alerts appear as soon as they are saved'
-            : 'Real-time connection unavailable — reconnecting. Still checking for new alerts every 5 seconds.'}
+            : 'Real-time connection unavailable — reconnecting. Still checking for new alerts every 30 seconds.'}
           style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, fontWeight: 500, color: 'var(--text3)' }}>
           <span style={{
             width: 6, height: 6, borderRadius: '50%', display: 'inline-block',

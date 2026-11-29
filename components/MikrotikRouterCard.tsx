@@ -269,7 +269,7 @@ export default function MikrotikRouterCard() {
       if (pending.current) clearTimeout(pending.current)
     }
   }, [load])
-  usePolling(load, 10_000)   // fallback if realtime isn't enabled
+  usePolling(load, 30_000)   // fallback if realtime isn't enabled
 
   if (state === 'loading') return null
 

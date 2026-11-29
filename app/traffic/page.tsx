@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Chart, registerables } from 'chart.js'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import type { Client, TrafficSample } from '@/lib/database.types'
 import { usePolling } from '@/lib/usePolling'
 import MikrotikRouterCard from '@/components/MikrotikRouterCard'
@@ -136,13 +137,14 @@ export default function TrafficPage() {
 
   useEffect(() => {
     loadData()
+    const go = gated(loadData, 10_000, tabVisible)
     const ch = supabase.channel('traffic-live')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'traffic_samples' }, loadData)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'traffic_samples' }, go)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    return () => { supabase.removeChannel(ch); go.cancel() }
   }, [loadData])
   // Keep data current without a manual refresh
-  usePolling(loadData, 10_000)
+  usePolling(loadData, 30_000)
 
   const hasReal = samples.length > 0
 

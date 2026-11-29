@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import type { Device, DeviceStatus, StatusEvent } from '@/lib/database.types'
 import { usePolling } from '@/lib/usePolling'
 
@@ -159,15 +160,17 @@ export default function SlaPage() {
 
   useEffect(() => {
     load()
-    // Live refresh when device status changes
+    // Live refresh when device status changes. Every reload reads 30 days of
+    // status changes, so at most one per 30 s however many devices change.
+    const go = gated(load, 30_000, tabVisible)
     const ch = supabase.channel('sla-rt')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, load)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'status_events' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, go)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'status_events' }, go)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    return () => { supabase.removeChannel(ch); go.cancel() }
   }, [load])
   // Keep data current without a manual refresh
-  usePolling(load)
+  usePolling(load, 60_000)
 
   if (loading) return <div style={{ padding: 40, textAlign: 'center', color: 'var(--text3)' }}>Computing SLA from status events…</div>
 

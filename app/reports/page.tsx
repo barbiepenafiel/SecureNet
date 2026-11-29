@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import type { Device, Alert } from '@/lib/database.types'
 import { usePolling } from '@/lib/usePolling'
 import {
@@ -195,7 +196,7 @@ export default function ReportsPage() {
 
   useEffect(() => { load() }, [load])
   // Keep data current without a manual refresh
-  usePolling(load, 30_000)
+  usePolling(load, 60_000)
 
   // ── Current status: the devices table and the agent's heartbeat, kept live ──
   const [agentSeen, setAgentSeen] = useState<string | null | undefined>(undefined)   // undefined = not loaded yet
@@ -209,14 +210,13 @@ export default function ReportsPage() {
   }, [])
   useEffect(() => {
     loadLive()
-    let t: ReturnType<typeof setTimeout> | null = null
-    const soon = () => { if (t) clearTimeout(t); t = setTimeout(loadLive, 1000) }
+    const soon = gated(loadLive, 5_000, tabVisible)
     const ch = supabase.channel('reports-devices')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, soon)
       .subscribe()
-    return () => { supabase.removeChannel(ch); if (t) clearTimeout(t) }
+    return () => { supabase.removeChannel(ch); soon.cancel() }
   }, [loadLive])
-  usePolling(loadLive, 15_000)
+  usePolling(loadLive, 30_000)
   const agentFresh = !!agentSeen && Date.now() - Date.parse(agentSeen) < AGENT_FRESH_MS
 
   const loadAvail = useCallback(async () => {

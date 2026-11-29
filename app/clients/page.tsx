@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import type { Device, ScanResult } from '@/lib/database.types'
 
 declare global { interface WindowEventMap { 'nms:scan-complete': CustomEvent<{ results: ScanResult[] }> } }
@@ -130,20 +131,22 @@ export default function ClientsPage() {
 
   useEffect(() => {
     load()
-    const onScan = () => load()
+    const go = gated(load, 5_000, tabVisible)
+    const onScan = () => go()
     window.addEventListener('nms:scan-complete', onScan)
 
-    // Auto-refresh every 60s to pick up latest ping results from monitor
-    const timer = setInterval(() => { if (document.visibilityState === "visible") load() }, 5_000)
+    // Auto-refresh to pick up latest ping results from monitor
+    const timer = setInterval(go, 15_000)
 
     // Real-time refresh when device SNMP data updates
     const ch = supabase.channel('clients-snmp')
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'devices' }, load)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'scan_results' }, load)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'devices' }, go)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'scan_results' }, go)
       .subscribe()
     return () => {
       window.removeEventListener('nms:scan-complete', onScan)
       clearInterval(timer)
+      go.cancel()
       supabase.removeChannel(ch)
     }
   }, [load])

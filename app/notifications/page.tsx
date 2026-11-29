@@ -9,6 +9,7 @@ import {
   listNotifications, countNotifications, unreadCount, markRead, clearOne, markAllRead,
   MIGRATION_FILE, type AppNotification,
 } from '@/lib/notifications'
+import { gated, tabVisible } from '@/lib/gated'
 import { subscribeNotifications } from '@/lib/notification-live'
 import Pagination, { usePager, clampPage } from '@/components/Pagination'
 
@@ -74,12 +75,11 @@ export default function NotificationsPage() {
   // Live: new alerts and changes from other tabs refresh the page you're on
   useEffect(() => {
     if (!userId) return
-    let t: ReturnType<typeof setTimeout> | null = null
-    const soon = () => { if (t) clearTimeout(t); t = setTimeout(reload, 500) }
+    const soon = gated(reload, 2_000, tabVisible)
     const stop = subscribeNotifications(supabase, userId, 'history', {
       onRow: soon, onAlert: soon, onState: soon, onStatus: ok => { if (ok) soon() },
     })
-    return () => { stop(); if (t) clearTimeout(t) }
+    return () => { stop(); soon.cancel() }
   }, [userId, reload])
 
   async function handleRead(target: AppNotification) {

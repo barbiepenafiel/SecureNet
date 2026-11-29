@@ -49,8 +49,8 @@ export default function DiscoveredKpi() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'scan_results' }, load)
       .subscribe()
 
-    // Fallback poll every 15s
-    const poll = setInterval(() => { if (document.visibilityState === "visible") load() }, 5_000)
+    // Fallback poll (the Network Scan card shares its results with this one)
+    const poll = setInterval(() => { if (document.visibilityState === "visible") load() }, 60_000)
 
     return () => {
       window.removeEventListener('nms:scan-complete', onScanComplete)

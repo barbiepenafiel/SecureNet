@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { isUnavailable } from '@/lib/session-cache'
 import { can as canRole, type Permission, type Profile } from '@/lib/roles'
 
 interface AuthState {
@@ -27,10 +28,18 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let stopped = false
     async function load() {
-      const { data: { user } } = await supabase.auth.getUser()
+      if (retry) { clearTimeout(retry); retry = null }
+      const { data: { user }, error: uErr } = await supabase.auth.getUser()
+      if (stopped) return
+      // No answer is not "signed out": keep what is shown and ask again
+      if (isUnavailable(uErr)) { retry = setTimeout(load, 5_000); return }
       if (!user) { setProfile(null); setLoading(false); return }
-      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single()
+      const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()
+      if (stopped) return
+      if (error) { retry = setTimeout(load, 5_000); return }
       setProfile((data as Profile) ?? null)
       setLoading(false)
     }
@@ -38,7 +47,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') load()
     })
-    return () => sub.subscription.unsubscribe()
+    return () => { stopped = true; if (retry) clearTimeout(retry); sub.subscription.unsubscribe() }
   }, [])
 
   async function signOut() {

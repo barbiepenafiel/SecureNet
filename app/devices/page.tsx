@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import Modal from '@/components/Modal'
 import { useAuth } from '@/components/AuthProvider'
 import type { AgentStatus, Device, ScanResult } from '@/lib/database.types'
@@ -339,12 +340,14 @@ export default function DevicesPage() {
   }, [load, doScan])
 
   useEffect(() => {
+    // The agent updates many devices one by one: reload the list at most every 5 s
+    const go = gated(load, 5_000, tabVisible)
     const ch = supabase.channel('devices-rt')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, go)
       .subscribe()
-    // Fallback in case realtime isn't enabled for the table: reload every 5 s
-    const t = setInterval(() => { if (document.visibilityState === 'visible') load() }, 5_000)
-    return () => { supabase.removeChannel(ch); clearInterval(t) }
+    // Fallback in case realtime isn't enabled for the table
+    const t = setInterval(go, 30_000)
+    return () => { supabase.removeChannel(ch); clearInterval(t); go.cancel() }
   }, [load])
 
   // ── Agent heartbeat: is anyone actually watching the network? ──
@@ -352,16 +355,18 @@ export default function DevicesPage() {
   const [, setTick] = useState(0)   // re-render every 5 s so "last seen" and freshness stay current
   useEffect(() => {
     const loadAgent = async () => {
-      const { data } = await supabase.from('agent_status').select('*')
+      const { data, error } = await supabase.from('agent_status').select('*')
         .order('last_seen', { ascending: false }).limit(1)
-      setAgent((data?.[0] as AgentStatus) ?? null)
+      if (!error) setAgent((data?.[0] as AgentStatus) ?? null)     // a slow database is not an offline agent
     }
     loadAgent()
+    const go = gated(loadAgent, 5_000, tabVisible)
     const ch = supabase.channel('agent-status-rt')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'agent_status' }, loadAgent)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'agent_status' }, go)
       .subscribe()
-    const t = setInterval(() => { setTick(n => n + 1); loadAgent() }, 5000)
-    return () => { supabase.removeChannel(ch); clearInterval(t) }
+    const t = setInterval(() => setTick(n => n + 1), 5000)
+    const poll = setInterval(go, 15_000)
+    return () => { supabase.removeChannel(ch); clearInterval(t); clearInterval(poll); go.cancel() }
   }, [])
   const agentFresh = !!agent && Date.now() - new Date(agent.last_seen).getTime() < AGENT_FRESH_MS
 

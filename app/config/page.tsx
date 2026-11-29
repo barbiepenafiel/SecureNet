@@ -68,7 +68,7 @@ export default function ConfigPage() {
     return () => { supabase.removeChannel(ch) }
   }, [load])
   // Keep data current without a manual refresh
-  usePolling(load, 10_000)
+  usePolling(load, 30_000)
 
   async function backupAll() {
     setBacking(true)

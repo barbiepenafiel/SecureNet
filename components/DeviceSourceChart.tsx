@@ -65,7 +65,7 @@ export default function DeviceSourceChart() {
     }
     load()
     // Keep the chart current without a manual refresh
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, 10_000)
+    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, 30_000)
     return () => clearInterval(poll)
   }, [])
 

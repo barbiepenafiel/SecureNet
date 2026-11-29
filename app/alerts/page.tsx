@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState, useCallback, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import Modal from '@/components/Modal'
 import { useAuth } from '@/components/AuthProvider'
 import type { Alert } from '@/lib/database.types'
@@ -225,15 +226,14 @@ function AlertsList() {
   useEffect(() => { load() }, [load])
 
   useEffect(() => {
-    // Live: refresh the current page and the counts (debounced — the agent writes alerts in bursts)
-    let t: ReturnType<typeof setTimeout> | null = null
-    const soon = () => { if (t) clearTimeout(t); t = setTimeout(load, 800) }
+    // Live: refresh the current page and the counts (gated — the agent writes alerts in bursts)
+    const soon = gated(load, 3_000, tabVisible)
     const ch = supabase.channel('alerts-rt')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, soon)
       .subscribe()
-    // Backup refresh every 5 s in case realtime isn't enabled for alerts
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, 5_000)
-    return () => { supabase.removeChannel(ch); clearInterval(poll); if (t) clearTimeout(t) }
+    // Backup refresh in case realtime isn't enabled for alerts
+    const poll = setInterval(soon, 30_000)
+    return () => { supabase.removeChannel(ch); clearInterval(poll); soon.cancel() }
   }, [load])
 
   async function acknowledge(id: number) {

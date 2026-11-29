@@ -9,6 +9,7 @@ import {
   listNotifications, unreadCount, markRead, clearOne, markAllRead,
   MIGRATION_FILE, type AppNotification,
 } from '@/lib/notifications'
+import { gated } from '@/lib/gated'
 import { mergeLive, subscribeNotifications } from '@/lib/notification-live'
 
 const DROPDOWN_LIMIT = 15
@@ -33,7 +34,6 @@ export default function NotificationBell() {
 
   const wrapRef  = useRef<HTMLDivElement>(null)
   const tabRef   = useRef(tab)
-  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null)
   tabRef.current = tab
   const reqId = useRef(0)                 // only the newest answer is shown
 
@@ -51,10 +51,9 @@ export default function NotificationBell() {
     setLoaded(true)
   }, [])
 
-  const reloadSoon = useCallback(() => {
-    if (debounce.current) clearTimeout(debounce.current)
-    debounce.current = setTimeout(() => { debounce.current = null; load() }, 400)
-  }, [load])
+  // Replaced for each signed-in user below; alerts come in bursts, so one re-read per 2 s
+  const gate = useRef<ReturnType<typeof gated> | null>(null)
+  const reloadSoon = useCallback(() => gate.current?.(), [])
 
   // Initial load, live updates, backup polling
   useEffect(() => {
@@ -62,6 +61,7 @@ export default function NotificationBell() {
     // Another user on this tab never sees the previous user's list
     setItems([]); setCount(0); setLoaded(false); setError('')
     load()
+    const g = gate.current = gated(load, 2_000)
     const ringNow = () => { setRing(true); setTimeout(() => setRing(false), 1200) }
     const stop = subscribeNotifications(supabase, userId, 'bell', {
       onRow(row, isNew) {
@@ -74,13 +74,13 @@ export default function NotificationBell() {
       onState: reloadSoon,
       onStatus(ok) { setLive(ok); if (ok) reloadSoon() },     // connected (again): pick up anything missed
     })
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, POLL_MS)
+    const poll = setInterval(g, POLL_MS)
     const gen = reqId
     return () => {
       stop()
       gen.current++                                           // drop answers still on their way
       clearInterval(poll)
-      if (debounce.current) clearTimeout(debounce.current)
+      g.cancel()
     }
   }, [userId, load, reloadSoon])
 

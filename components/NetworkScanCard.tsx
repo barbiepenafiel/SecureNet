@@ -5,7 +5,7 @@ import type { ScanResult } from '@/lib/database.types'
 
 interface ScanStats { total: number; icmp: number; arp: number }
 
-const POLL_MS = 5_000 // refresh every 5 s so new scan results show without a manual refresh
+const POLL_MS = 15_000 // the agent scans every 15–20 s
 
 export default function NetworkScanCard() {
   const [results,  setResults]  = useState<ScanResult[]>([])
@@ -34,7 +34,7 @@ export default function NetworkScanCard() {
 
   useEffect(() => {
     refresh()
-    const id = setInterval(refresh, POLL_MS)
+    const id = setInterval(() => { if (document.visibilityState === 'visible') refresh() }, POLL_MS)
     return () => clearInterval(id)
   }, [refresh])
 

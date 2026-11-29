@@ -104,7 +104,8 @@ export function LatencyChart() {
     }
 
     load()
-    const t = setInterval(() => { if (document.visibilityState === 'visible') load() }, 30_000)
+    // 15-minute steps over 24 h: every 5 minutes is enough
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load() }, 300_000)
     return () => { clearInterval(t); chart.current?.destroy(); chart.current = null }
   }, [])
 

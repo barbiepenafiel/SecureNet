@@ -222,10 +222,12 @@ async function insertAlert(db: SupabaseClient, d: AlertDetails) {
 // is reporting. This server monitor is only the backup when it isn't.
 const AGENT_FRESH_MS = 60_000
 
-async function agentIsReporting(db: SupabaseClient): Promise<boolean> {
+// null = could not ask (a slow database is not an offline agent)
+async function agentIsReporting(db: SupabaseClient): Promise<boolean | null> {
   const { data, error } = await db.from('agent_status').select('last_seen')
     .order('last_seen', { ascending: false }).limit(1)
-  if (error || !data?.length) return false
+  if (error) return null
+  if (!data?.length) return false
   return Date.now() - new Date(data[0].last_seen).getTime() < AGENT_FRESH_MS
 }
 
@@ -237,7 +239,9 @@ async function runRound(): Promise<RoundResult> {
   // would fail and devices would be marked offline with false alerts. There
   // it only ever reports what the agent stored, and says whether the agent
   // is still reporting.
-  const agentOnline = await agentIsReporting(db)
+  const reporting = await agentIsReporting(db)
+  if (reporting === null && process.env.VERCEL) throw new Error('The database did not answer')
+  const agentOnline = reporting === true
   if (agentOnline || process.env.VERCEL) {
     // Report the agent's view instead of checking (and alerting) twice
     const { data: devs } = await db.from('devices').select('name, ip, status, last_method').neq('status', 'maint')

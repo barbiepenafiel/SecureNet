@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 
 export default function AlertsKpi() {
   const [counts, setCounts] = useState({ today: 0, open: 0 })
@@ -24,13 +25,14 @@ export default function AlertsKpi() {
 
   useEffect(() => {
     load()
+    const go = gated(load, 3_000, tabVisible)
     const ch = supabase
       .channel('kpi-alerts-rt')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, load)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, go)
       .subscribe()
-    // Backup refresh every 5 s in case realtime isn't enabled for alerts
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, 5_000)
-    return () => { supabase.removeChannel(ch); clearInterval(poll) }
+    // Backup refresh in case realtime isn't enabled for alerts
+    const poll = setInterval(go, 30_000)
+    return () => { supabase.removeChannel(ch); clearInterval(poll); go.cancel() }
   }, [])
 
   const { today, open } = counts

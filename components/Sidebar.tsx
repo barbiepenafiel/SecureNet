@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import { useAuth } from '@/components/AuthProvider'
 import { ROLE_LABEL } from '@/lib/roles'
 import { isAdminOnlyPath } from '@/lib/route-guard'
@@ -74,15 +75,16 @@ export default function Sidebar({ onClose }: { onClose?: () => void }) {
       setAlertBadge(count ?? 0)
     }
     fetchCount()
+    const go = gated(fetchCount, 3_000, tabVisible)      // alerts come in bursts
 
     // Real-time subscription
     const channel = supabase
       .channel('alerts-count')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, fetchCount)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, go)
       .subscribe()
-    // Backup refresh every 5 s in case realtime isn't enabled for alerts
-    const poll = setInterval(() => { if (document.visibilityState === 'visible') fetchCount() }, 5_000)
-    return () => { supabase.removeChannel(channel); clearInterval(poll) }
+    // Backup refresh in case realtime isn't enabled for alerts
+    const poll = setInterval(go, 30_000)
+    return () => { supabase.removeChannel(channel); clearInterval(poll); go.cancel() }
   }, [])
 
   function isActive(href: string) {
@@ -108,6 +110,7 @@ export default function Sidebar({ onClose }: { onClose?: () => void }) {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={false}      // each prefetch costs an account check; pages load on click
                 className={`nav-item${isActive(item.href) ? ' active' : ''}`}
                 title={item.label}
               >

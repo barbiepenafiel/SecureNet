@@ -5,6 +5,7 @@ import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import type { Device, ScanResult } from '@/lib/database.types'
 import { supabase } from '@/lib/supabase'
+import { gated, tabVisible } from '@/lib/gated'
 import TopologyCanvas from './TopologyCanvas'
 import TopologyLinks from './TopologyLinks'
 import {
@@ -338,14 +339,15 @@ function BuildingFloorPlan({ building, location, sheets, devices, allDevs = [], 
   // Real-time device changes (the page also refreshes every few seconds)
   useEffect(() => {
     if (!showLive) return
+    const go = gated(async () => {
+      const { data } = await supabase.from('devices').select('*').eq('location', location).order('name')
+      if (data) setLiveDevices(data as Device[])
+    }, 5_000, tabVisible)
     const ch = supabase
       .channel(`floor-plan-rt-${location}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, async () => {
-        const { data } = await supabase.from('devices').select('*').eq('location', location).order('name')
-        if (data) setLiveDevices(data as Device[])
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'devices' }, go)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    return () => { supabase.removeChannel(ch); go.cancel() }
   }, [location, showLive])
 
   // A floor drawn in Settings → Manage → Floor plans → Designer: its rooms are
