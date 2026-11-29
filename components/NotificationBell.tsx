@@ -9,6 +9,7 @@ import {
   listNotifications, unreadCount, markRead, clearOne, markAllRead,
   MIGRATION_FILE, type AppNotification,
 } from '@/lib/notifications'
+import { mergeLive, subscribeNotifications } from '@/lib/notification-live'
 
 const DROPDOWN_LIMIT = 15
 const POLL_MS = 30_000          // backup in case Realtime isn't enabled
@@ -28,21 +29,25 @@ export default function NotificationBell() {
   const [missing, setMissing] = useState(false)
   const [error, setError]     = useState('')
   const [ring, setRing]       = useState(false)
+  const [live, setLive]       = useState(true)
 
   const wrapRef  = useRef<HTMLDivElement>(null)
   const tabRef   = useRef(tab)
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null)
   tabRef.current = tab
+  const reqId = useRef(0)                 // only the newest answer is shown
 
   const load = useCallback(async () => {
+    const id = ++reqId.current
     const [list, n] = await Promise.all([
       listNotifications({ limit: DROPDOWN_LIMIT, unreadOnly: tabRef.current === 'unread' }),
       unreadCount(),
     ])
-    setItems(list.items)
+    if (id !== reqId.current) return
     setMissing(list.missingMigration)
-    setError(list.error ?? '')
-    setCount(n ?? 0)
+    setError(list.error ? 'Notifications could not be loaded.' : '')
+    if (!list.error) setItems(list.items)       // keep what is on screen when a refresh fails
+    if (n != null) setCount(n)
     setLoaded(true)
   }, [])
 
@@ -54,40 +59,26 @@ export default function NotificationBell() {
   // Initial load, live updates, backup polling
   useEffect(() => {
     if (!userId) return
+    // Another user on this tab never sees the previous user's list
+    setItems([]); setCount(0); setLoaded(false); setError('')
     load()
-    const alertsCh = supabase
-      .channel('notif-bell-alerts')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, payload => {
-        if (payload.eventType === 'INSERT' && !(payload.new as { suppressed?: boolean }).suppressed) {
-          setRing(true)
-          setTimeout(() => setRing(false), 1200)
-        }
+    const ringNow = () => { setRing(true); setTimeout(() => setRing(false), 1200) }
+    const stop = subscribeNotifications(supabase, userId, 'bell', {
+      onRow(row, isNew) {
+        // Show it at once; the list and the count are re-read right after
+        setItems(prev => mergeLive(prev, row as AppNotification, { limit: DROPDOWN_LIMIT, unreadOnly: tabRef.current === 'unread' }))
+        if (isNew) ringNow()
         reloadSoon()
-      })
-      .subscribe()
-    // Account notifications for this user (the database sends nobody else's)
-    const ownCh = supabase
-      .channel(`notif-bell-own-${userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, payload => {
-        if (payload.eventType === 'INSERT') {
-          setRing(true)
-          setTimeout(() => setRing(false), 1200)
-        }
-        reloadSoon()
-      })
-      // Connected, or connected again: pick up anything missed meanwhile
-      .subscribe(status => { if (status === 'SUBSCRIBED') reloadSoon() })
-    // Read / cleared in another tab or on another device
-    const stateCh = supabase
-      .channel(`notif-bell-state-${userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notification_reads', filter: `user_id=eq.${userId}` }, reloadSoon)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notification_cursor', filter: `user_id=eq.${userId}` }, reloadSoon)
-      .subscribe()
+      },
+      onAlert(isNew) { if (isNew) ringNow(); reloadSoon() },
+      onState: reloadSoon,
+      onStatus(ok) { setLive(ok); if (ok) reloadSoon() },     // connected (again): pick up anything missed
+    })
     const poll = setInterval(() => { if (document.visibilityState === 'visible') load() }, POLL_MS)
+    const gen = reqId
     return () => {
-      supabase.removeChannel(alertsCh)
-      supabase.removeChannel(ownCh)
-      supabase.removeChannel(stateCh)
+      stop()
+      gen.current++                                           // drop answers still on their way
       clearInterval(poll)
       if (debounce.current) clearTimeout(debounce.current)
     }
@@ -121,7 +112,7 @@ export default function NotificationBell() {
       : prev.map(n => n.key === target.key ? { ...n, read: true } : n))
     if (wasUnread) setCount(c => Math.max(0, c - 1))
     const err = await markRead(userId, target)
-    if (err) { setError(err.message); load() }
+    if (err) { setError('That could not be saved.'); load() }
   }
 
   async function handleClear(target: AppNotification) {
@@ -130,7 +121,7 @@ export default function NotificationBell() {
     setItems(prev => prev.filter(n => n.key !== target.key))
     if (wasUnread) setCount(c => Math.max(0, c - 1))
     const err = await clearOne(userId, target)
-    if (err) { setError(err.message); load() } else reloadSoon()   // fill the freed slot
+    if (err) { setError('That could not be saved.'); load() } else reloadSoon()   // fill the freed slot
   }
 
   async function handleMarkAll() {
@@ -138,7 +129,7 @@ export default function NotificationBell() {
     setItems(prev => tab === 'unread' ? [] : prev.map(n => ({ ...n, read: true })))
     setCount(0)
     const err = await markAllRead(userId)
-    if (err) setError(err.message)
+    if (err) setError('That could not be saved.')
     load()
   }
 
@@ -190,11 +181,14 @@ export default function NotificationBell() {
             Read status isn&apos;t saved yet. Run <span className="mono">{MIGRATION_FILE}</span> in Supabase.
           </div>
         )}
-        {error && !missing && <div className="notif-note err">{error}</div>}
+        {error && !missing && (
+          <div className="notif-note err" role="alert">{error} <button type="button" className="notif-link" onClick={load}>Try again</button></div>
+        )}
+        {!live && !error && <div className="notif-note" role="status">Live updates are reconnecting. The list still refreshes every 30 seconds.</div>}
 
         <div className="notif-list" role="list">
           {!loaded && <div className="notif-empty">Loading…</div>}
-          {loaded && items.length === 0 && (
+          {loaded && !error && items.length === 0 && (
             <div className="notif-empty">
               {tab === 'unread' ? 'You’re all caught up.' : 'No notifications yet.'}
             </div>

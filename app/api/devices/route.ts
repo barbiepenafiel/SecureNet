@@ -1,5 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { requirePermission } from '@/lib/auth-server'
+import { recordEvent } from '@/lib/activity-server'
 import { DEVICE_TYPES, IPV4, probeDevice, recentProbe, type ProbeResult } from '@/lib/device-probe'
 import { finishedJobResult } from '@/lib/agent-jobs'
 
@@ -88,17 +89,14 @@ export async function POST(req: Request) {
   if (error?.code === '23505') return Response.json({ error: `A device named "${name}" already exists. Choose another name.` }, { status: 409 })
   if (error || !saved)         return Response.json({ error: error?.message ?? 'Could not save the device' }, { status: 500 })
 
-  const actor = (gate as { full_name?: string; email?: string }).full_name || (gate as { email?: string }).email || 'unknown'
   const via = probe?.reachable
     ? [probe.icmp.ok && 'ICMP', probe.arp.ok && 'ARP', probe.snmp.ok && 'SNMP'].filter(Boolean).join(', ')
     : 'not reachable when added'
-  await db.from('audit_log').insert({
-    user_name: actor,
-    user_ip: req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'server',
-    action: existingId ? 'Device updated (verified)' : 'Device added (verified)',
-    object_name: `${saved.name} (${ip})`,
-    after_val: `${type} · ${location} · ${via}`,
-  }).then(() => null, () => null)
+  await recordEvent({
+    req, actor: gate, type: existingId ? 'inventory.device_updated' : 'inventory.device_added',
+    object: `${saved.name} (${ip})`,
+    after: `${type} · ${location} · ${via}`,
+  })
 
   return Response.json({ device: saved, updated: !!existingId })
 }

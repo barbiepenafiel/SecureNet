@@ -57,10 +57,3 @@ const PERMS: Record<Role, Permission[]> = {
 export function can(role: Role | null | undefined, perm: Permission): boolean {
   return !!role && PERMS[role].includes(perm)
 }
-
-// Pages only Network Admins can open
-export const ADMIN_ONLY_PATHS = ['/settings', '/auditlog', '/config']
-
-export function isAdminOnlyPath(path: string): boolean {
-  return ADMIN_ONLY_PATHS.some(p => path === p || path.startsWith(p + '/'))
-}

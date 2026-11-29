@@ -2,6 +2,7 @@
 -- Accounts, user notifications and activity log
 -- Run once in the Supabase SQL Editor (safe to run more than once).
 -- Needs: roles.sql, migration_notifications.sql, migration_objectives.sql.
+-- If you ever run this again, run migration_events.sql again after it.
 --
 --   1. Only a Network Admin can create accounts. The database refuses any
 --      new account that was not invited in Settings → Roles & Access, even
@@ -358,6 +359,7 @@ AS $$
     AND (NOT p_unread_only OR NOT s.is_read);
 $$;
 
+DROP FUNCTION IF EXISTS notification_feed(integer, integer, timestamptz, text, boolean, boolean);
 CREATE OR REPLACE FUNCTION notification_feed(
   p_limit           integer     DEFAULT 20,
   p_offset          integer     DEFAULT 0,

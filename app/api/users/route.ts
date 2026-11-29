@@ -1,9 +1,9 @@
 import { createServerClient } from '@/lib/supabase'
 import { requirePermission } from '@/lib/auth-server'
-import { logActivity, notifyUser } from '@/lib/activity-server'
+import { minuteKey, recordEvent } from '@/lib/activity-server'
 import { confirmUrl } from '@/lib/auth-links'
-import { inviteError } from '@/lib/auth-errors'
-import { ROLE_LABEL, type Profile, type Role } from '@/lib/roles'
+import { INVITED_NOT_SENT, inviteError } from '@/lib/auth-errors'
+import { ROLE_LABEL, accountState, type Profile, type Role } from '@/lib/roles'
 
 export const runtime = 'nodejs'
 
@@ -39,9 +39,13 @@ export async function POST(req: Request) {
   if (!ROLES.includes(role)) return Response.json({ error: 'Invalid role' }, { status: 400 })
 
   const db = createServerClient()
-  const { data: existing, error: findErr } = await db.from('profiles').select('id').eq('email', email).limit(1)
+  const { data: existing, error: findErr } = await db.from('profiles').select('*').eq('email', email).limit(1)
   if (findErr) return Response.json({ error: findErr.message }, { status: 500 })
-  if (existing?.length) return Response.json({ error: 'An account with this email already exists' }, { status: 409 })
+  if (existing?.length) {
+    const ready = accountState(existing[0] as Profile) === 'active'
+    return Response.json({ error: ready ? 'An account with this email already exists'
+      : 'This person was already invited. Use Resend email in the list.' }, { status: 409 })
+  }
 
   // The database creates an account only if this row exists (handle_new_user)
   const { error: invErr } = await db.from('account_invites')
@@ -51,13 +55,27 @@ export async function POST(req: Request) {
     return Response.json({ error: missing ? RUN_MIGRATION : 'Could not save the invitation. Try again.' }, { status: missing ? 501 : 500 })
   }
 
-  const { error } = await db.auth.admin.inviteUserByEmail(email, { redirectTo: confirmUrl(req, 'invite') })
-  if (error) {
-    await db.from('account_invites').delete().eq('email', email)     // don't leave it open
-    return Response.json({ error: inviteError(error) }, { status: error.status === 429 ? 429 : 400 })
-  }
+  const { data, error } = await db.auth.admin.inviteUserByEmail(email, { redirectTo: confirmUrl(req, 'invite') })
+  // Used up by creating the account; never left open for someone else to use
+  await db.from('account_invites').delete().eq('email', email)
 
-  await logActivity({ req, actor: gate, action: 'User Invited', object: email, after: `${ROLE_LABEL[role]} · ${building_access}` })
+  // Sign-in account and profile must both exist, or neither counts
+  const { data: made } = await db.from('profiles').select('id').eq('email', email).maybeSingle()
+  let id: string | null = made?.id ?? null
+  if (!error && !id) {
+    // A sign-in account without a profile was already there (e.g. the profile
+    // was deleted by hand): complete it instead of making a second one
+    const { error: e } = await db.from('profiles').upsert({ id: data.user.id, email, full_name, role, building_access, must_set_password: true })
+    if (e) return Response.json({ error: 'The account could not be completed. Remove it in Supabase → Authentication and add it again.' }, { status: 500 })
+    id = data.user.id
+  }
+  if (!id) return Response.json({ error: inviteError(error ?? {}) }, { status: error?.status === 429 ? 429 : 400 })
+
+  await recordEvent({
+    req, actor: gate, type: 'account.invited', object: email, after: `${ROLE_LABEL[role]} · ${building_access}`,
+    key: `account.invited:${id}`, target: id,
+  })
+  if (error) return Response.json({ error: INVITED_NOT_SENT, saved: true }, { status: 502 })
   return Response.json({ ok: true, email })
 }
 
@@ -94,18 +112,16 @@ export async function PATCH(req: Request) {
   if (error) return Response.json({ error: error.message }, { status: 500 })
 
   const show = (k: string, v: string) => k === 'role' ? ROLE_LABEL[v as Role] ?? v : v
-  const auditId = await logActivity({
-    req, actor: gate, action: 'User Updated', object: cur.email,
+  const roleChanged = changed.includes('role')
+  await recordEvent({
+    req, actor: gate, type: roleChanged ? 'account.role_changed' : 'account.updated', object: cur.email,
     before: changed.map(k => show(k, old(k))).join(' · '),
     after: changed.map(k => show(k, patch[k])).join(' · '),
+    key: minuteKey('account.updated', id, ...changed.map(k => `${old(k)}>${patch[k]}`)),
+    target: id,
+    title: 'Your role was changed',
+    body: roleChanged ? `${gate.full_name || gate.email} changed your role from ${ROLE_LABEL[cur.role]} to ${ROLE_LABEL[patch.role as Role]}.` : undefined,
   })
-  if (changed.includes('role') && id !== gate.id) {
-    await notifyUser(id, {
-      title: 'Your role was changed',
-      body: `${gate.full_name || gate.email} changed your role from ${ROLE_LABEL[cur.role]} to ${ROLE_LABEL[patch.role as Role]}.`,
-      auditId,
-    })
-  }
   return Response.json({ ok: true })
 }
 
@@ -122,6 +138,6 @@ export async function DELETE(req: Request) {
   const { data: p } = await db.from('profiles').select('email').eq('id', id).single()
   const { error } = await db.auth.admin.deleteUser(id)
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  await logActivity({ req, actor: gate, action: 'User Removed', object: p?.email ?? id })
+  await recordEvent({ req, actor: gate, type: 'account.removed', object: p?.email ?? id, key: `account.removed:${id}` })
   return Response.json({ ok: true })
 }

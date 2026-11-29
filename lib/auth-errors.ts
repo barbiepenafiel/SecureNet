@@ -28,9 +28,11 @@ export function authError(e: AuthErr): string {
   return 'Something went wrong. Try again.'
 }
 
+export const INVITED_NOT_SENT = 'The account was added but the email could not be sent. Check the email settings (see DEPLOYMENT.md), then use Resend email.'
+
 // For admins (Settings → Roles & Access): say what to fix
 export function inviteError(e: AuthErr): string {
-  if (e.code === 'email_exists' || e.code === 'user_already_exists') return 'An account with this email already exists'
+  if (e.code === 'email_exists' || e.code === 'user_already_exists') return 'This email already has a sign-in account. Remove it in Supabase → Authentication, then add it again.'
   if (isRateLimit(e)) return 'Email limit reached. Wait a few minutes, or set up custom SMTP in Supabase (see DEPLOYMENT.md).'
   if (e.code === 'email_address_not_authorized' || (e.status ?? 0) >= 500 || /error sending/i.test(e.message ?? '')) {
     return 'Supabase could not send the email. Set up custom SMTP in Supabase → Authentication → Emails (see DEPLOYMENT.md).'

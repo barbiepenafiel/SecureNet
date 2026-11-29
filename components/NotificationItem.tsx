@@ -55,7 +55,7 @@ export default function NotificationItem({ n, canChange, onRead, onClear, compac
         {desc && <div className="notif-desc">{desc}</div>}
         <div className="notif-meta">
           <span className="notif-sev" style={{ color: sev.color, background: sev.tint }}>{sev.label}</span>
-          {!alert && <span className="notif-sev" style={{ color: 'var(--text2)', background: 'var(--surface3)' }}>Account</span>}
+          {(n.label || !alert) && <span className="notif-sev" style={{ color: 'var(--text2)', background: 'var(--surface3)' }}>{n.label ?? 'Account'}</span>}
           {d && d.ip !== '—' && (
             <span className="notif-device" title={`${d.name} · ${d.ip}`}>
               {d.name} · <span className="mono">{d.ip}</span>
@@ -68,9 +68,10 @@ export default function NotificationItem({ n, canChange, onRead, onClear, compac
             {n.cleared ? 'Cleared' : unread ? 'Unread' : 'Read'}
             {alert?.resolved_at ? ' · Resolved' : ''}
           </span>
+          {alert && <Link className="notif-link" href={`/alerts?alert=${alert.id}`} style={{ fontSize: 11 }}>View alert</Link>}
           {own?.link && <Link className="notif-link" href={own.link} style={{ fontSize: 11 }}>Open</Link>}
           {own?.audit_id && can('audit.view') && (
-            <Link className="notif-link" href={`/auditlog?entry=${own.audit_id}`} style={{ fontSize: 11 }}>View activity</Link>
+            <Link className="notif-link" href={`/auditlog?entry=audit-${own.audit_id}`} style={{ fontSize: 11 }}>View activity</Link>
           )}
         </div>
       </div>

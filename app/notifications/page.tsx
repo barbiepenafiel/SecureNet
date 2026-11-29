@@ -9,6 +9,7 @@ import {
   listNotifications, countNotifications, unreadCount, markRead, clearOne, markAllRead,
   MIGRATION_FILE, type AppNotification,
 } from '@/lib/notifications'
+import { subscribeNotifications } from '@/lib/notification-live'
 import Pagination, { usePager, clampPage } from '@/components/Pagination'
 
 type Filter = 'all' | 'unread' | AlertSeverity
@@ -58,14 +59,13 @@ export default function NotificationsPage() {
       countNotifications(opts),
     ])
     if (id !== reqId.current) return
-    setItems(r.items)
+    if (!r.error) { setItems(r.items); setTotal(t ?? r.items.length) }
     setMissing(r.missingMigration)
-    setError(r.error ?? '')
-    setCount(n ?? 0)
-    setTotal(t ?? r.items.length)
+    setError(r.error ? 'Notifications could not be loaded.' : '')
+    if (n != null) setCount(n)
     setLoading(false)
     const last = clampPage(page, pageSize, t ?? 0)
-    if (t != null && last !== page) setPage(last)
+    if (t != null && !r.error && last !== page) setPage(last)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter, showCleared, page, pageSize, offset])
 
@@ -76,13 +76,10 @@ export default function NotificationsPage() {
     if (!userId) return
     let t: ReturnType<typeof setTimeout> | null = null
     const soon = () => { if (t) clearTimeout(t); t = setTimeout(reload, 500) }
-    const ch = supabase.channel('notif-history')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'alerts' }, soon)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, soon)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notification_reads', filter: `user_id=eq.${userId}` }, soon)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notification_cursor', filter: `user_id=eq.${userId}` }, soon)
-      .subscribe()
-    return () => { supabase.removeChannel(ch); if (t) clearTimeout(t) }
+    const stop = subscribeNotifications(supabase, userId, 'history', {
+      onRow: soon, onAlert: soon, onState: soon, onStatus: ok => { if (ok) soon() },
+    })
+    return () => { stop(); if (t) clearTimeout(t) }
   }, [userId, reload])
 
   async function handleRead(target: AppNotification) {
@@ -90,7 +87,7 @@ export default function NotificationsPage() {
     if (items.some(n => n.key === target.key && !n.read)) setCount(c => Math.max(0, c - 1))
     setItems(prev => filter === 'unread' ? prev.filter(n => n.key !== target.key) : prev.map(n => n.key === target.key ? { ...n, read: true } : n))
     const err = await markRead(userId, target)
-    if (err) { setError(err.message); reload() }
+    if (err) { setError('That could not be saved.'); reload() }
   }
 
   async function handleClear(target: AppNotification) {
@@ -98,7 +95,7 @@ export default function NotificationsPage() {
     if (items.some(n => n.key === target.key && !n.read)) setCount(c => Math.max(0, c - 1))
     setItems(prev => showCleared ? prev.map(n => n.key === target.key ? { ...n, read: true, cleared: true } : n) : prev.filter(n => n.key !== target.key))
     const err = await clearOne(userId, target)
-    if (err) { setError(err.message); reload() }
+    if (err) { setError('That could not be saved.'); reload() }
   }
 
   async function handleMarkAll() {
@@ -106,7 +103,7 @@ export default function NotificationsPage() {
     setCount(0)
     setItems(prev => filter === 'unread' ? [] : prev.map(n => ({ ...n, read: true })))
     const err = await markAllRead(userId)
-    if (err) setError(err.message)
+    if (err) setError('That could not be saved.')
     reload()
   }
 
@@ -144,11 +141,11 @@ export default function NotificationsPage() {
           Read and cleared status can&apos;t be saved until <span className="mono">{MIGRATION_FILE}</span> is run in the Supabase SQL Editor.
         </div>
       )}
-      {error && !missing && <div className="notif-note err" style={{ margin: 16 }}>{error}</div>}
+      {error && !missing && <div className="notif-note err" style={{ margin: 16 }} role="alert">{error} <button type="button" className="notif-link" onClick={reload}>Try again</button></div>}
 
       <div className={`notif-list page${loading && items.length ? ' pager-busy' : ''}`} role="list">
         {loading && !items.length && <div className="notif-empty">Loading…</div>}
-        {!loading && items.length === 0 && (
+        {!loading && !error && items.length === 0 && (
           <div className="notif-empty">{filter === 'unread' ? 'You’re all caught up.' : 'No notifications match this filter.'}</div>
         )}
         {items.map(n => (

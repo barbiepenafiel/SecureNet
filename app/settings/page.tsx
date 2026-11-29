@@ -91,7 +91,7 @@ function RecipientsPanel() {
 }
 
 
-function AddUserModal({ onClose, onSaved }: { onClose: () => void; onSaved: (email: string) => void }) {
+function AddUserModal({ onClose, onSaved, onPartial }: { onClose: () => void; onSaved: (email: string) => void; onPartial: () => void }) {
   const { names: buildingNames } = useBuildings()
   const [form, setForm] = useState({ full_name: '', email: '', role: 'it_staff' as Role, building_access: 'All sites' })
   const [saving, setSaving] = useState(false)
@@ -106,7 +106,7 @@ function AddUserModal({ onClose, onSaved }: { onClose: () => void; onSaved: (ema
     })
     const d = await res.json().catch(() => ({}))
     setSaving(false)
-    if (!res.ok) { setError(d.error ?? 'Failed to add user'); return }
+    if (!res.ok) { setError(d.error ?? 'Failed to add user'); if (d.saved) onPartial(); return }
     onSaved(d.email ?? form.email); onClose()
   }
 
@@ -265,7 +265,7 @@ function UsersPanel() {
           </tbody>
         </table>
       </div>
-      {adding && <AddUserModal onClose={() => setAdding(false)} onSaved={email => {
+      {adding && <AddUserModal onClose={() => setAdding(false)} onPartial={load} onSaved={email => {
         setMsg(null)
         setNote(`Invitation sent to ${email}. They need to open the link, verify their email and choose a password. Until then they can't use SecureNet.`)
         load()

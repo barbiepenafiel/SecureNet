@@ -43,6 +43,7 @@ Each file is safe to run more than once.
 | `supabase/migration_objectives.sql` | **Required for:** alert thresholds (CPU, memory, flapping, grace period), topology links, email recipients and delivery tracking, fast availability reports. |
 | `supabase/migration_accounts.sql` | **Required.** Only Network Admins can create accounts; account states (email verified, password set), user notifications, activity log links, row-level security on alerts and the activity log. Run after `roles.sql`, `migration_notifications.sql` and `migration_objectives.sql`. |
 | `supabase/migration_lockdown.sql` | **Required.** Row-level security on the remaining tables (config backups, status events, reports, scans, traffic, maintenance …). Run after `migration_accounts.sql`. |
+| `supabase/migration_events.sql` | **Required.** One event catalog for the activity log and the notifications, retry-safe event writing, append-only activity log. Run after `migration_lockdown.sql`. |
 
 ### 1b. Account emails (Supabase → Authentication)
 
@@ -62,6 +63,10 @@ The links go to the Site URL. To try one on `localhost`, change the start of its
 Who gets in: only people a Network Admin adds in Settings → Roles & Access. They verify their email with the
 invitation link and choose a password; until then the database refuses them the network data. Accounts cannot
 be added in the Supabase dashboard either: the database rejects anyone who was not invited here.
+
+**Also check in the dashboard** (cannot be set from code): Authentication → Emails → *Email link expiration* (1 hour or less);
+Database → Publications → `supabase_realtime` contains `alerts`, `notifications`, `audit_log`, `notification_reads`
+and `notification_cursor` (the migrations add them).
 
 Optional: `NEXT_PUBLIC_SITE_URL` on Vercel fixes the address used in invitations (otherwise it is the address
 the admin is using).
@@ -167,3 +172,10 @@ the checks itself.
 - **Uptime history** (latency_samples) is kept for 7 days, so 30-day availability covers the last 7 days.
 - **Devices on other subnets** (for example behind the hEX) are only reachable if the laptop has a route to
   them, and ARP/MAC detection only works on the laptop's own subnet.
+
+---
+
+## Tests
+
+`npm test` runs the migrations on an in-memory Postgres (nothing touches Supabase) and checks access rules,
+account states, event recording, live-notification merging and email-link handling. Needs Node 22.18 or newer.

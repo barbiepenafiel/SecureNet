@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { authError, isRateLimit } from '@/lib/auth-errors'
+import { accountState, type Profile } from '@/lib/roles'
 import AuthShell, { CardLogo, ErrorBox, StatusCard } from '@/components/auth/AuthShell'
 
 // Every account email opens here: /auth/confirm/invite | recovery
@@ -17,7 +18,7 @@ import AuthShell, { CardLogo, ErrorBox, StatusCard } from '@/components/auth/Aut
 //     the browser here with ?code=…, #access_token=… or #error_code=…
 type Flow = 'invite' | 'recovery'
 type Link1 = { kind: 'hash'; token: string } | { kind: 'tokens'; access: string; refresh: string }
-type Step = 'checking' | 'ready' | 'working' | 'done' | 'expired' | 'otherBrowser' | 'failed'
+type Step = 'checking' | 'ready' | 'working' | 'done' | 'already' | 'expired' | 'otherBrowser' | 'failed'
 
 // The address as it was opened: the Supabase client removes ?code= once it has
 // used it, which can be before this page mounts
@@ -25,7 +26,7 @@ const OPENED = typeof window === 'undefined' ? null : new URL(window.location.hr
 
 const TEXT: Record<Flow, { title: string; body: string; button: string; expired: string }> = {
   invite:   { title: 'Welcome to SecureNet', body: 'A Network Admin added you. Verify your email, then choose your password.', button: 'Verify and continue',
-              expired: 'Ask a Network Admin to resend your invitation.' },
+              expired: 'If you already chose a password, sign in. Otherwise ask a Network Admin to resend your invitation.' },
   recovery: { title: 'Reset your password', body: 'Continue to choose a new password.', button: 'Continue',
               expired: 'Request a new reset link and use the newest email.' },
 }
@@ -74,6 +75,22 @@ export default function ConfirmPage() {
     if (step === 'done') window.location.replace('/set-password')
   }, [step])
 
+  // An invitation opened again after the account was set up is not an error
+  useEffect(() => {
+    if (step !== 'expired' || flow !== 'invite') return
+    let gone = false
+    ;(async () => {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) return
+      const { data } = await supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
+      if (gone || !data) return
+      const s = accountState(data as Profile)
+      if (s === 'set_password') window.location.replace('/set-password')
+      else if (s === 'active') setStep('already')
+    })()
+    return () => { gone = true }
+  }, [step, flow])
+
   async function use() {
     if (!link || !flow) return
     setStep('working'); setError(null)
@@ -117,6 +134,13 @@ export default function ConfirmPage() {
                 : 'This link has to be opened in the browser where you requested it. Request a new link from this browser instead.'}
             </StatusCard>
             {flow === 'recovery' && <a className="lg-submit" href="/forgot-password">Request a new link</a>}
+          </>
+        )}
+
+        {step === 'already' && (
+          <>
+            <StatusCard kind="ok" title="Already set up">Your email is verified and your account is ready.</StatusCard>
+            <a className="lg-submit" href="/">Open the dashboard</a>
           </>
         )}
 

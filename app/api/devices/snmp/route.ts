@@ -1,5 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { requirePermission } from '@/lib/auth-server'
+import { recordEvent } from '@/lib/activity-server'
 import { agentOnline, runAgentJob } from '@/lib/agent-jobs'
 
 export const runtime = 'nodejs'
@@ -63,13 +64,11 @@ export async function POST(req: Request) {
       return Response.json({ error: missing ? 'Run supabase/migration_snmp_connection.sql in the Supabase SQL Editor first.' : error.message }, { status: missing ? 501 : 500 })
     }
 
-    await db.from('audit_log').insert({
-      user_name: gate.full_name || gate.email,
-      user_ip: req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'server',
-      action: 'SNMP settings changed',
-      object_name: `${dev.name} (${dev.ip})`,
-      after_val: `SNMP v${version} · ${host}:${port}`,   // the community is never written to the log
-    }).then(() => null, () => null)
+    await recordEvent({
+      req, actor: gate, type: 'inventory.snmp_changed',
+      object: `${dev.name} (${dev.ip})`,
+      after: `SNMP v${version} · ${host}:${port}`,   // the community is never written to the log
+    })
 
     return Response.json({ saved: true })
   }

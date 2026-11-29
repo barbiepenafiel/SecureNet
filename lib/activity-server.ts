@@ -1,40 +1,45 @@
-// Server-only: write the activity log (audit_log) and tell people about it.
-// Never pass passwords, tokens or email links to these functions.
+// Server-only: record something a person did. The database writes the activity
+// entry and its notifications together (record_event in migration_events.sql),
+// so the two can't differ. Never pass passwords, tokens or email links.
 import { createServerClient } from '@/lib/supabase'
-import type { AlertSeverity } from '@/lib/database.types'
+import { EVENTS, type EventType } from '@/lib/events'
 
-interface ActivityInput {
+interface EventInput {
   req: Request
   actor: { id: string; full_name: string; email: string }
-  action: string
+  type: EventType
   object: string
   before?: string
   after?: string
+  key?: string                       // same key = same event: a retry is recorded once
+  target?: string                    // the user it is about
+  title?: string                     // notification text, when it differs from the event's label
+  body?: string
+  link?: string
+  metadata?: Record<string, string | number | boolean>
 }
 
-// Returns the entry's id, so a notification can point to it
-export async function logActivity({ req, actor, action, object, before = '—', after = '—' }: ActivityInput): Promise<string | null> {
+// A key that makes a double click or a retried request count once per minute
+export const minuteKey = (...parts: string[]) => [...parts, Math.floor(Date.now() / 60_000)].join(':')
+
+export async function recordEvent(e: EventInput): Promise<void> {
   const db = createServerClient()
-  const row = {
-    user_name: actor.full_name || actor.email,
-    user_ip: req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'server',
-    action, object_name: object, before_val: before, after_val: after,
-  }
-  let { data, error } = await db.from('audit_log').insert({ ...row, actor_id: actor.id }).select('id').single()
-  if (error && /actor_id|schema cache/i.test(error.message)) {   // before migration_accounts.sql
-    ({ data, error } = await db.from('audit_log').insert(row).select('id').single())
-  }
-  if (error) console.error('[activity] could not save:', action, error.message)
-  return data?.id ?? null
-}
-
-// One notification for one user, linked to the activity that caused it
-export async function notifyUser(userId: string, n: {
-  severity?: AlertSeverity; title: string; body?: string; link?: string; auditId?: string | null
-}) {
-  const { error } = await createServerClient().from('notifications').insert({
-    user_id: userId, severity: n.severity ?? 'info', title: n.title,
-    body: n.body ?? null, link: n.link ?? null, audit_id: n.auditId ?? null,
+  const actorName = e.actor.full_name || e.actor.email
+  const ip = e.req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'server'
+  const { error } = await db.rpc('record_event', {
+    p_type: e.type, p_object: e.object, p_actor: e.actor.id, p_actor_name: actorName, p_ip: ip,
+    p_before: e.before ?? null, p_after: e.after ?? null, p_key: e.key ?? null, p_target: e.target ?? null,
+    p_title: e.title ?? null, p_body: e.body ?? null, p_link: e.link ?? null, p_metadata: e.metadata ?? {},
   })
-  if (error) console.error('[notify] could not save:', n.title, error.message)
+  if (!error) return
+
+  if (error.code === 'PGRST202') {   // before migration_events.sql: keep the activity entry
+    const { error: old } = await db.from('audit_log').insert({
+      user_name: actorName, user_ip: ip, actor_id: e.actor.id, action: EVENTS[e.type].label, object_name: e.object,
+      before_val: e.before ?? '—', after_val: e.after ?? '—',
+    })
+    if (old) console.error('[activity] could not save:', e.type, old.message)
+    return
+  }
+  console.error('[activity] could not save:', e.type, error.message)
 }

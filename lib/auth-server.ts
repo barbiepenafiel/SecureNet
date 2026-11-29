@@ -4,9 +4,10 @@ import { createServerClient as createSsrClient } from '@supabase/ssr'
 import { createServerClient } from '@/lib/supabase'
 import { accountState, can, type Permission, type Profile } from '@/lib/roles'
 
-export async function getCurrentProfile(): Promise<Profile | null> {
+// Reads as the signed-in user, so row-level security applies
+export async function createUserClient() {
   const cookieStore = await cookies()
-  const auth = createSsrClient(
+  return createSsrClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
@@ -16,6 +17,10 @@ export async function getCurrentProfile(): Promise<Profile | null> {
       },
     },
   )
+}
+
+export async function getCurrentProfile(): Promise<Profile | null> {
+  const auth = await createUserClient()
   const { data: { user } } = await auth.auth.getUser()
   if (!user) return null
 

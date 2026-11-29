@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { requirePermission } from '@/lib/auth-server'
-import { logActivity } from '@/lib/activity-server'
+import { recordEvent } from '@/lib/activity-server'
 
 function adminDb() {
   return createClient(
@@ -44,8 +44,8 @@ export async function POST(req: Request) {
   // Log only the values that changed
   const changed = (Object.keys(next) as (keyof typeof next)[]).filter(k => next[k] !== undefined && next[k] !== existing[k])
   if (changed.length) {
-    await logActivity({
-      req, actor: gate, action: 'Threshold Changed', object: 'Alert thresholds',
+    await recordEvent({
+      req, actor: gate, type: 'settings.threshold_changed', object: 'Alert thresholds',
       before: changed.map(k => `${k}: ${existing[k]}`).join(', '),
       after: changed.map(k => `${k}: ${next[k]}`).join(', '),
     })

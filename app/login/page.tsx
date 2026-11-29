@@ -61,6 +61,7 @@ function LoginForm() {
           <h2 className="lg-title">Sign in</h2>
           <p className="lg-subtitle">Use your SecureNet staff account to access the monitoring dashboard.</p>
 
+          {params.get('reset') === '1' && !error && !linkExpired && <Notice>Your password was changed. Sign in with the new one.</Notice>}
           {linkExpired && !error && (
             <Notice warn>That email link has expired or was already used. Sign in, or <Link className="lg-link" href="/forgot-password">reset your password</Link>. If you were invited, ask a Network Admin to resend the invitation.</Notice>
           )}

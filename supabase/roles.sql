@@ -80,5 +80,5 @@ CREATE POLICY profiles_select ON profiles
 -- ─────────────────────────────────────────────────────────────
 -- Make a specific account Network Admin (edit the email if needed)
 -- ─────────────────────────────────────────────────────────────
-UPDATE profiles SET role = 'net_admin', full_name = 'Admin'
-WHERE email = 'admin@gmail.com';
+-- (Commented out so that running this file again never changes who is admin.)
+-- UPDATE profiles SET role = 'net_admin' WHERE email = 'you@example.com';

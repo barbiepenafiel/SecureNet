@@ -1,5 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { requirePermission } from '@/lib/auth-server'
+import { recordEvent } from '@/lib/activity-server'
 
 export const runtime = 'nodejs'
 
@@ -11,12 +12,6 @@ export const runtime = 'nodejs'
 //                        building that still has floor plans can't be deleted
 
 const clean = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim()
-
-async function audit(by: string, action: string, object: string, before = '—', after = '—') {
-  await createServerClient().from('audit_log').insert({
-    user_name: by, user_ip: 'dashboard', action, object_name: object, before_val: before, after_val: after,
-  }).then(() => {}, () => {})
-}
 
 function check(name: string): string | null {
   if (!name) return 'Enter a building name'
@@ -40,7 +35,7 @@ export async function POST(req: Request) {
 
   const { data, error } = await createServerClient().from('buildings').insert({ name }).select().single()
   if (error) return Response.json({ error: error.message }, { status: 500 })
-  await audit(gate.full_name || gate.email, 'Building Added', name)
+  await recordEvent({ req, actor: gate, type: 'settings.building_added', object: name })
   return Response.json(data)
 }
 
@@ -74,7 +69,7 @@ export async function PATCH(req: Request) {
   await follow('floor_rooms', 'building')
   await follow('profiles', 'building_access')
 
-  await audit(gate.full_name || gate.email, 'Building Renamed', name, old, name)
+  await recordEvent({ req, actor: gate, type: 'settings.building_renamed', object: name, before: old, after: name })
   return Response.json({ ok: true, moved })
 }
 
@@ -96,6 +91,6 @@ export async function DELETE(req: Request) {
   const { error } = await db.from('buildings').delete().eq('id', id)
   if (error) return Response.json({ error: error.message }, { status: 500 })
 
-  await audit(gate.full_name || gate.email, 'Building Deleted', name, name, `${devices ?? 0} device(s) set to Unassigned`)
+  await recordEvent({ req, actor: gate, type: 'settings.building_deleted', object: name, before: name, after: `${devices ?? 0} device(s) set to Unassigned` })
   return Response.json({ ok: true, devices: devices ?? 0 })
 }

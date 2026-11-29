@@ -42,6 +42,8 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   }, [])
 
   async function signOut() {
+    await supabase.removeAllChannels().catch(() => {})
+    setProfile(null)
     await supabase.auth.signOut()
     window.location.href = '/login'
   }

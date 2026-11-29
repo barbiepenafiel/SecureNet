@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { Suspense, useEffect, useState, useCallback, useRef } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import Modal from '@/components/Modal'
 import { useAuth } from '@/components/AuthProvider'
@@ -150,6 +151,14 @@ function withTab(q: any, t: Tab) {
 }
 
 export default function AlertsPage() {
+  return <Suspense><AlertsList /></Suspense>
+}
+
+function AlertsList() {
+  // Opened from a notification or the activity log: /alerts?alert=123
+  const router = useRouter()
+  const linked = useSearchParams().get('alert')
+  const onlyId = linked && /^\d{1,15}$/.test(linked) ? Number(linked) : null
   const [alerts,    setAlerts]  = useState<Alert[]>([])
   const [tab,       setTab]     = useState<Tab>('all')
   // Opening Alerts from the sidebar always starts on "Today"
@@ -159,7 +168,7 @@ export default function AlertsPage() {
   const [total,     setTotal]   = useState(0)          // rows in this tab (up to the snapshot time on later pages)
   const [olderOpen, setOlderOpen] = useState(0)
   const [loading,   setLoading] = useState(true)
-  const pager = usePager(`${tab}|${period}`, 25)
+  const pager = usePager(`${tab}|${period}|${onlyId ?? ''}`, 25)
   const { page, pageSize, offset, setPage } = pager
 
   // Most recent activity first: when it was resolved, otherwise when it was
@@ -183,6 +192,7 @@ export default function AlertsPage() {
     const head = () => supabase.from('alerts').select('id', { count: 'exact', head: true })
 
     const pageQuery = (col: 'last_activity' | 'created_at') => {
+      if (onlyId) return supabase.from('alerts').select('*', { count: 'exact' }).eq('id', onlyId)
       let q = withTab(inPeriod(supabase.from('alerts').select('*', { count: 'exact' })), tab)
       if (anchor.current) q = q.lte(col, anchor.current)
       return q.order(col, { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize - 1)
@@ -210,7 +220,7 @@ export default function AlertsPage() {
     const last = clampPage(page, pageSize, res.count ?? 0)
     if (last !== page) setPage(last)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, period, page, pageSize, offset])
+  }, [tab, period, page, pageSize, offset, onlyId])
 
   useEffect(() => { load() }, [load])
 
@@ -285,7 +295,14 @@ export default function AlertsPage() {
         </div>
       </div>
 
-      {olderOpen > 0 && period !== 'all' && (
+      {onlyId && (
+        <div className="notif-note" style={{ margin: '0 0 12px' }} role="status">
+          {!loading && alerts.length === 0 ? 'That alert no longer exists.' : 'Showing the alert you opened.'}{' '}
+          <button type="button" className="notif-link" onClick={() => router.push('/alerts')}>Show all alerts</button>
+        </div>
+      )}
+
+      {olderOpen > 0 && !onlyId && period !== 'all' && (
         <div style={{
           marginBottom: 12, padding: '7px 14px', borderRadius: 'var(--r)', fontSize: 12.5,
           background: 'rgba(217,119,6,.08)', border: '1px solid rgba(217,119,6,.25)', color: 'var(--warn)',

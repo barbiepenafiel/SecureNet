@@ -5,11 +5,13 @@
 //     (supabase/migration_accounts.sql)
 import { supabase } from '@/lib/supabase'
 import type { Alert, AlertSeverity, UserNotification } from '@/lib/database.types'
+import { dedupe } from '@/lib/notification-live'
 
 interface State {
   key: string                   // unique across both kinds: "alert-12", "account-3"
   read: boolean
   cleared: boolean
+  label?: string                // event label, the same as in the activity log
 }
 export type AppNotification = State & (
   | { source: 'alert';   item: Alert }
@@ -90,9 +92,9 @@ export async function listNotifications(opts: ListOptions = {}): Promise<ListRes
       error: e2?.message,
     }
   }
-  const rows = (data ?? []) as { source: 'alert' | 'account'; id: number; item: Alert | UserNotification; is_read: boolean; cleared: boolean }[]
+  const rows = (data ?? []) as { source: 'alert' | 'account'; id: number; item: Alert | UserNotification; is_read: boolean; cleared: boolean; label?: string | null }[]
   return {
-    items: rows.map(r => ({ key: `${r.source}-${r.id}`, source: r.source, item: r.item, read: r.is_read, cleared: r.cleared }) as AppNotification),
+    items: dedupe(rows.map(r => ({ key: `${r.source}-${r.id}`, source: r.source, item: r.item, read: r.is_read, cleared: r.cleared, label: r.label ?? undefined }) as AppNotification)),
     missingMigration: false,
   }
 }

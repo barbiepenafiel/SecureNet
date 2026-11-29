@@ -152,6 +152,28 @@ export interface UserNotification {
   link: string | null
   audit_id: string | null
   created_at: string
+  // supabase/migration_events.sql
+  event_type?: string | null
+  entity_type?: string | null
+  entity_id?: string | null
+}
+
+// One row of activity_feed(): a person's action or a network event
+export interface ActivityRow {
+  key: string                    // audit-<uuid> | alert-<id>
+  event_type: string
+  label: string
+  category: 'network' | 'alerts' | 'users' | 'devices' | 'settings' | 'other'
+  severity: AlertSeverity
+  happened_at: string
+  actor: string
+  ip: string | null
+  object: string
+  detail: string | null
+  before_val: string | null
+  after_val: string | null
+  alert: Pick<Alert, 'id' | 'severity' | 'title' | 'resolved_at' | 'suppressed' | 'device_name' | 'device_ip'> | null
+  notified: number | null
 }
 
 export interface TrafficSample {

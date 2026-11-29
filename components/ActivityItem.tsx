@@ -3,17 +3,11 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { SeverityIcon } from '@/components/NotificationItem'
-import { CATEGORY, activityCategory, type ActivityCategory } from '@/lib/activity'
+import { CATEGORY, type EventCategory } from '@/lib/events'
 import { SEVERITY, formatWhen } from '@/lib/notifications'
-import type { Alert, AuditEntry } from '@/lib/database.types'
+import type { ActivityRow } from '@/lib/database.types'
 
-// One activity log entry, laid out like a notification
-export interface ActivityRow extends AuditEntry {
-  alert?: Pick<Alert, 'id' | 'severity' | 'title' | 'resolved_at' | 'device_name' | 'device_ip'> | null
-  notifications?: { count: number }[]        // how many people were notified about it
-}
-
-function CategoryIcon({ category }: { category: ActivityCategory }) {
+function CategoryIcon({ category }: { category: EventCategory }) {
   const common = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true }
   if (category === 'users') return <svg {...common}><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" /></svg>
   if (category === 'alerts') return <SeverityIcon severity="warn" />
@@ -24,33 +18,36 @@ function CategoryIcon({ category }: { category: ActivityCategory }) {
 
 const has = (v: string | null | undefined) => !!v && v !== '—'
 
+// One activity log entry, laid out like a notification
 export default function ActivityItem({ e }: { e: ActivityRow }) {
-  const category = activityCategory(e.action)
-  const look = CATEGORY[category]
-  const sev = e.alert ? SEVERITY[e.alert.severity] ?? SEVERITY.info : null
-  const notified = e.notifications?.[0]?.count ?? 0
+  const look = CATEGORY[e.category] ?? CATEGORY.other
+  const network = e.category === 'network'
+  const severity = e.alert?.severity ?? (network ? e.severity : null)
+  const sev = severity ? SEVERITY[severity] ?? SEVERITY.info : null
+  const notified = e.notified ?? 0
 
   // Times are shown in the viewer's time zone, so only after mounting
   // (the server's zone is different), and "5 min ago" keeps counting
   const [when, setWhen] = useState<ReturnType<typeof formatWhen> | null>(null)
   useEffect(() => {
-    const tick = () => setWhen(formatWhen(e.logged_at))
+    const tick = () => setWhen(formatWhen(e.happened_at))
     tick()
     const t = setInterval(tick, 60_000)
     return () => clearInterval(t)
-  }, [e.logged_at])
+  }, [e.happened_at])
 
   return (
     <div className="notif-item" role="listitem">
       <div className="notif-icon" style={{ color: sev?.color ?? look.color, background: sev?.tint ?? look.tint }}>
-        {e.alert ? <SeverityIcon severity={e.alert.severity} /> : <CategoryIcon category={category} />}
+        {severity ? <SeverityIcon severity={severity} /> : <CategoryIcon category={e.category} />}
       </div>
 
       <div className="notif-main">
         <div className="notif-top">
-          <span className="notif-title">{e.action}</span>
+          <span className="notif-title">{e.label}</span>
         </div>
-        <div className="notif-desc">{e.object_name}</div>
+        <div className="notif-desc">{e.object}</div>
+        {has(e.detail) && <div className="notif-desc">{e.detail}</div>}
         {(has(e.before_val) || has(e.after_val)) && (
           <div className="notif-desc activity-change">
             {has(e.before_val) && <span className="activity-before">{e.before_val}</span>}
@@ -66,14 +63,16 @@ export default function ActivityItem({ e }: { e: ActivityRow }) {
               {e.alert.device_name}{e.alert.device_ip && <> · <span className="mono">{e.alert.device_ip}</span></>}
             </span>
           )}
-          <span className="notif-device">By {e.user_name}</span>
-          {has(e.user_ip) && <span className="mono">{e.user_ip}</span>}
-          <span className="notif-time" title={when ? new Date(e.logged_at).toLocaleString() : undefined}>
+          <span className="notif-device">By {e.actor}</span>
+          {has(e.ip) && <span className="mono">{e.ip}</span>}
+          <span className="notif-time" title={when ? new Date(e.happened_at).toLocaleString() : undefined}>
             {when ? `${when.absolute} · ${when.relative}` : ' '}
           </span>
-          {notified > 0 && <span className="notif-state">Notified {notified} {notified === 1 ? 'person' : 'people'}</span>}
+          {network
+            ? <span className="notif-state">{e.alert?.suppressed ? 'Suppressed' : 'Shown to everyone'}</span>
+            : notified > 0 && <span className="notif-state">Notified {notified} {notified === 1 ? 'person' : 'people'}</span>}
           {e.alert && <span className="notif-state">{e.alert.resolved_at ? 'Alert resolved' : 'Alert open'}</span>}
-          {e.alert && <Link className="notif-link" href="/alerts" style={{ fontSize: 11 }}>View alerts</Link>}
+          {e.alert && <Link className="notif-link" href={`/alerts?alert=${e.alert.id}`} style={{ fontSize: 11 }}>View alert</Link>}
         </div>
       </div>
     </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { authError } from '@/lib/auth-errors'
+import { fromEmailLink } from '@/lib/session-kind'
 import AuthShell, { CardLogo, ErrorBox, Field, StatusCard, Submit, passwordProblem } from '@/components/auth/AuthShell'
 
 // Choose a password: after a reset link, or the first time for an account an
@@ -24,7 +25,10 @@ export default function SetPasswordPage() {
       if (gone) return
       if (!user) { setStep(error && /fetch|network/i.test(error.message) ? 'offline' : 'expired'); return }
       const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()
+      const { data: { session } } = await supabase.auth.getSession()
       if (gone) return
+      // Signed in with a password and nothing to set up: this needs a reset link
+      if (!data?.must_set_password && !fromEmailLink(session?.access_token ?? '')) { setStep('expired'); return }
       setWho({ email: user.email ?? '', first: !!data?.must_set_password })
       setStep('form')
     })()
@@ -45,10 +49,16 @@ export default function SetPasswordPage() {
       return
     }
     setPw(''); setConfirm('')
-    // Anyone signed in with the old password is signed out
-    await supabase.auth.signOut({ scope: 'others' }).catch(() => {})
-    setBusy(false)
-    setStep('done')
+    if (who?.first) {
+      await supabase.auth.signOut({ scope: 'others' }).catch(() => {})
+      setBusy(false)
+      setStep('done')
+      return
+    }
+    // A reset signs out everywhere, here too: sign in again with the new password
+    const { error: out } = await supabase.auth.signOut({ scope: 'global' })
+    if (out) await supabase.auth.signOut({ scope: 'local' })
+    window.location.replace('/login?reset=1')
   }
 
   async function cancel() {
@@ -69,7 +79,7 @@ export default function SetPasswordPage() {
             <p className="lg-subtitle">
               For <strong>{who.email}</strong>. {who.first
                 ? 'Your email is verified. Set a password to finish setting up your account.'
-                : 'Other devices signed in to this account will be signed out.'}
+                : 'You will be signed out everywhere and can then sign in with the new password.'}
             </p>
             {error && <ErrorBox id="sp-error">{error}</ErrorBox>}
             {/* Lets password managers save it for the right account */}
@@ -85,8 +95,8 @@ export default function SetPasswordPage() {
 
         {step === 'done' && (
           <>
-            <StatusCard kind="ok" title={who?.first ? 'Your account is ready' : 'Password changed'}>
-              {who?.first ? 'Use your email and this password the next time you sign in.' : 'Use your new password the next time you sign in.'}
+            <StatusCard kind="ok" title="Your account is ready">
+              Use your email and this password the next time you sign in.
             </StatusCard>
             <a className="lg-submit" href="/">Continue to SecureNet</a>
           </>
@@ -94,8 +104,8 @@ export default function SetPasswordPage() {
 
         {step === 'expired' && (
           <>
-            <StatusCard kind="err" title="This link has expired">
-              Open the newest link from your email, or request a new one.
+            <StatusCard kind="err" title="A valid link is needed">
+              The link expired, was already used, or this page was opened without one. Open the newest link from your email, or request a new one.
             </StatusCard>
             <a className="lg-submit" href="/forgot-password">Request a new link</a>
           </>

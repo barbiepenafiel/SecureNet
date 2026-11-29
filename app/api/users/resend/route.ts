@@ -1,6 +1,6 @@
 import { createServerClient } from '@/lib/supabase'
 import { requirePermission } from '@/lib/auth-server'
-import { logActivity } from '@/lib/activity-server'
+import { minuteKey, recordEvent } from '@/lib/activity-server'
 import { confirmUrl } from '@/lib/auth-links'
 import { inviteError } from '@/lib/auth-errors'
 import { accountState, type Profile } from '@/lib/roles'
@@ -29,6 +29,6 @@ export async function POST(req: Request) {
   }
   if (error) return Response.json({ error: inviteError(error) }, { status: error.status === 429 ? 429 : 400 })
 
-  await logActivity({ req, actor: gate, action: 'Setup Email Resent', object: p.email })
+  await recordEvent({ req, actor: gate, type: 'account.invite_resent', object: p.email, target: id, key: minuteKey('account.invite_resent', id) })
   return Response.json({ ok: true, email: p.email })
 }

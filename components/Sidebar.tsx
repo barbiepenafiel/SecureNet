@@ -5,7 +5,8 @@ import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/AuthProvider'
-import { ROLE_LABEL, isAdminOnlyPath } from '@/lib/roles'
+import { ROLE_LABEL } from '@/lib/roles'
+import { isAdminOnlyPath } from '@/lib/route-guard'
 
 const NAV_GROUPS = [
   {
