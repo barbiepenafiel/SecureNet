@@ -233,7 +233,11 @@ DECLARE
   p        profiles%ROWTYPE;
   verified boolean := OLD.email_confirmed_at IS NULL AND NEW.email_confirmed_at IS NOT NULL;
   pw       boolean := NEW.encrypted_password IS DISTINCT FROM OLD.encrypted_password
-                      AND COALESCE(NEW.encrypted_password, '') <> '';
+                      AND COALESCE(NEW.encrypted_password, '') <> ''
+                      -- Only the account holder counts, i.e. after the email is verified.
+                      -- Supabase itself writes a password while it accepts an invitation
+                      -- link; that must not count as the person choosing one.
+                      AND OLD.email_confirmed_at IS NOT NULL;
   entry    uuid;
 BEGIN
   SELECT * INTO p FROM profiles WHERE id = NEW.id;      -- as it was before this change
@@ -252,8 +256,7 @@ BEGIN
       entry := activity_add(NEW.id, p.full_name, 'Email Verified', NEW.email, 'Not verified', 'Verified');
     END IF;
 
-    -- (Before the email is verified there is no account holder to tell)
-    IF pw AND (verified OR p.email_verified_at IS NOT NULL) THEN
+    IF pw THEN
       IF p.must_set_password THEN
         entry := activity_add(NEW.id, p.full_name, 'Account Setup Completed', NEW.email, 'Password not set', 'Active');
         PERFORM notify_admins('info', 'Account setup completed',

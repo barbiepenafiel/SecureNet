@@ -65,6 +65,37 @@ test('an invited account: verify email → set password → access', async () =>
   assert.equal((await t.q(`SELECT 1 FROM audit_log WHERE user_name = 'Ivy'`)).length, 2, 'history outlives the account')
 })
 
+test('accepting an invitation is not choosing a password', async () => {
+  // What Supabase does when the link is opened: it writes a password, then marks the email verified
+  for (const together of [false, true]) {
+    const u = await t.invite(`link${together}@x.y`)
+    const p = async () => (await t.q('SELECT must_set_password, email_verified_at FROM profiles WHERE id = $1', [u]))[0]
+    if (together) await t.db.exec(`UPDATE auth.users SET encrypted_password = 'by-supabase', email_confirmed_at = now() WHERE id = '${u}'`)
+    else {
+      await t.db.exec(`UPDATE auth.users SET encrypted_password = 'by-supabase' WHERE id = '${u}'`)
+      await t.db.exec(`UPDATE auth.users SET email_confirmed_at = now() WHERE id = '${u}'`)
+    }
+    assert.equal((await p()).must_set_password, true, `still has to choose one (together: ${together})`)
+    assert.ok((await p()).email_verified_at)
+    assert.equal((await rows(u, 'SELECT * FROM devices')).length, 0, 'no access yet')
+    await t.db.exec(`UPDATE auth.users SET encrypted_password = 'chosen' WHERE id = '${u}'`)
+    assert.equal((await p()).must_set_password, false)
+    assert.equal((await t.q(`SELECT 1 FROM audit_log WHERE event_type = 'account.setup_completed' AND actor_id = $1`, [u])).length, 1)
+  }
+})
+
+test('the clean-up finds only invited accounts that never chose a password', async () => {
+  const fixSql = t.sql('migration_invite_fix.sql')
+  const bug = await t.invite('bug@x.y')
+  // the old rule: Supabase's own password write already counted
+  await t.db.exec(`UPDATE auth.users SET invited_at = now(), email_confirmed_at = now() WHERE id = '${bug}'; UPDATE profiles SET must_set_password = false, password_changed_at = now() WHERE id = '${bug}'`)
+  const done = await t.invite('done@x.y')
+  await t.db.exec(`UPDATE auth.users SET invited_at = now(), email_confirmed_at = now() WHERE id = '${done}'; UPDATE auth.users SET encrypted_password = 'chosen' WHERE id = '${done}'`)
+  await t.db.exec(fixSql); await t.db.exec(fixSql)
+  const m = async id => (await t.q('SELECT must_set_password m FROM profiles WHERE id = $1', [id]))[0].m
+  assert.deepEqual([await m(bug), await m(done), await m(admin), await m(staff)], [true, false, false, false])
+})
+
 test('a password change tells its owner and stores nothing secret', async () => {
   await t.db.exec(`UPDATE auth.users SET encrypted_password = 'hash-secret' WHERE id = '${staff}'`)
   const n = await t.q(`SELECT user_id FROM notifications WHERE event_type = 'security.password_changed'`)

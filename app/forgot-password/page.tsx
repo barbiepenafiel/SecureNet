@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { authError } from '@/lib/auth-errors'
+import { siteUrl } from '@/lib/auth-links'
 import AuthShell, { CardLogo, ErrorBox, Field, StatusCard, Submit, isEmail } from '@/components/auth/AuthShell'
 
 // Ask for a password reset link
@@ -20,7 +21,7 @@ export default function ForgotPasswordPage() {
     if (!isEmail(to)) { setFieldErr('Enter a valid email address.'); return }
     setBusy(true); setError(null)
     const { error } = await supabase.auth.resetPasswordForEmail(to, {
-      redirectTo: `${window.location.origin}/auth/confirm/recovery`,
+      redirectTo: `${siteUrl(window.location.origin)}/auth/confirm/recovery`,
     })
     setBusy(false)
     if (error) { setError(authError(error)); return }

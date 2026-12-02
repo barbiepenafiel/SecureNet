@@ -264,6 +264,7 @@ Open **Audit Log** to see network events and what people did. Filter by type or 
 | **This account can't be used yet** | Open your newest invitation, or ask a Network Admin to send it. |
 | **Sent back to "Choose your password"** | Finish setting your password first. |
 | **Agent offline — data not updating** | Ask a Network Admin to check that the agent's computer is on and connected to the campus network. |
+| **SecureNet is slow to respond** | The database is busy. You are still signed in, and the page tries again every 10 seconds. If it lasts more than a few minutes, tell a Network Admin. |
 | **A device or alert is missing** | Choose a longer period. Both pages open on **Today**. |
 | **A device shows Unknown** | The agent isn't on that device's network. Its real status isn't known. |
 | **No traffic data** | Check that the device has SNMP turned on and its settings are correct. |
