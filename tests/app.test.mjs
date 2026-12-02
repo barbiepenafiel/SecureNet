@@ -95,7 +95,7 @@ test('subscription: only this user, cleaned up once, silent afterwards', () => {
 // ── Event catalog ────────────────────────────────────────────
 test('the app and the database have the same events', async () => {
   const t = await createDb()
-  for (const f of ['migration_accounts.sql', 'migration_lockdown.sql', 'migration_events.sql']) await t.migrate(f)
+  for (const f of ['migration_accounts.sql', 'migration_lockdown.sql', 'migration_events.sql', 'migration_signins.sql']) await t.migrate(f)
   const db = Object.fromEntries((await t.q('SELECT * FROM event_types')).map(({ key, ...r }) => [key, r]))
   assert.deepEqual(db, JSON.parse(JSON.stringify(EVENTS)))
 })

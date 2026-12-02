@@ -1,9 +1,10 @@
 // Every kind of event in SecureNet. Same keys, labels and categories as the
 // event_types table (supabase/migration_events.sql): the activity log and the
-// notifications both use it, and tests/events.test.mjs fails if they differ.
+// notifications both use it, and tests/app.test.mjs fails if they differ.
+// (Sign-ins and sign-outs: supabase/migration_signins.sql.)
 // (No imports, so the tests can load it.)
 
-export type EventCategory = 'network' | 'alerts' | 'users' | 'devices' | 'settings' | 'other'
+export type EventCategory = 'network' | 'alerts' | 'users' | 'sessions' | 'devices' | 'settings' | 'other'
 export type EventNotify = 'everyone' | 'admins' | 'target' | 'none'
 
 interface EventDef { label: string; category: EventCategory; severity: 'crit' | 'warn' | 'info'; notify: EventNotify }
@@ -34,6 +35,8 @@ export const EVENTS = {
   'account.updated':            { label: 'User Updated',             category: 'users',    severity: 'info', notify: 'none' },
   'account.removed':            { label: 'User Removed',             category: 'users',    severity: 'warn', notify: 'none' },
   'security.password_changed':  { label: 'Password Changed',         category: 'users',    severity: 'warn', notify: 'target' },
+  'session.signed_in':          { label: 'Signed In',                category: 'sessions', severity: 'info', notify: 'none' },
+  'session.signed_out':         { label: 'Signed Out',               category: 'sessions', severity: 'info', notify: 'none' },
   'inventory.device_added':     { label: 'Device Added',             category: 'devices',  severity: 'info', notify: 'none' },
   'inventory.device_updated':   { label: 'Device Updated',           category: 'devices',  severity: 'info', notify: 'none' },
   'inventory.snmp_changed':     { label: 'SNMP Settings Changed',    category: 'devices',  severity: 'info', notify: 'none' },
@@ -51,6 +54,7 @@ export const CATEGORY: Record<EventCategory, { label: string; color: string; tin
   network:  { label: 'Network',  color: 'var(--accent2)', tint: 'rgba(22, 163, 74, .10)' },
   alerts:   { label: 'Alert',    color: 'var(--warn)',    tint: 'rgba(217, 119, 6, .10)' },
   users:    { label: 'Account',  color: 'var(--info)',    tint: 'rgba(8, 145, 178, .10)' },
+  sessions: { label: 'Sign-in',  color: 'var(--info)',    tint: 'rgba(8, 145, 178, .10)' },
   devices:  { label: 'Device',   color: 'var(--accent2)', tint: 'rgba(22, 163, 74, .10)' },
   settings: { label: 'Settings', color: 'var(--text2)',   tint: 'var(--surface3)' },
   other:    { label: 'Other',    color: 'var(--text2)',   tint: 'var(--surface3)' },
@@ -61,6 +65,7 @@ export const ACTIVITY_FILTERS: { key: 'all' | EventCategory; label: string }[] =
   { key: 'network',  label: 'Network events' },
   { key: 'alerts',   label: 'Alert actions' },
   { key: 'users',    label: 'Accounts & security' },
+  { key: 'sessions', label: 'Sign-ins' },
   { key: 'devices',  label: 'Devices' },
   { key: 'settings', label: 'Settings' },
 ]

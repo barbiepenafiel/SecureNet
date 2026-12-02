@@ -8,7 +8,7 @@ before(async () => {
   t = await createDb()
   assert.match(await t.attempt(t.sql('migration_lockdown.sql')), /migration_accounts/, 'lockdown refuses to run first')
   // Twice each: every file must be safe to run again
-  for (const f of ['migration_accounts.sql', 'migration_lockdown.sql', 'migration_events.sql']) { await t.migrate(f); await t.migrate(f) }
+  for (const f of ['migration_accounts.sql', 'migration_lockdown.sql', 'migration_events.sql', 'migration_signins.sql']) { await t.migrate(f); await t.migrate(f) }
   await t.migrate('migration_accounts.sql'); await t.migrate('migration_events.sql')
   admin = await t.id('admin@x.y'); staff = await t.id('staff@x.y')
 })
@@ -258,6 +258,30 @@ test('locked tables', async () => {
   }
   await refused('authenticated', staff, `DELETE FROM maintenance_windows`)
   assert.equal((await t.as('authenticated', admin, `UPDATE maintenance_windows SET note = 'n'`)).affectedRows, 1)
+})
+
+test('sign-ins and sign-outs are logged with time, address and browser', async () => {
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+  const [s1] = await t.q(`INSERT INTO auth.sessions (user_id, user_agent, ip) VALUES ($1, $2, '203.0.113.7') RETURNING id`, [staff, ua])
+  await t.q(`INSERT INTO auth.sessions (user_id, user_agent) VALUES ($1, $2)`, [staff, 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Safari/604.1'])
+  await t.q('DELETE FROM auth.sessions WHERE id = $1', [s1.id])
+  const log = await t.q(`SELECT event_type, user_ip, after_val, actor_id FROM audit_log WHERE event_type LIKE 'session.%' ORDER BY logged_at, event_type`)
+  assert.deepEqual(log.map(r => [r.event_type, r.user_ip, r.after_val, r.actor_id === staff]), [
+    ['session.signed_in', '203.0.113.7', 'Chrome on Windows', true],
+    ['session.signed_in', '—', 'Safari on iPhone/iPad', true],
+    ['session.signed_out', '203.0.113.7', 'Chrome on Windows', true],
+  ])
+  assert.equal((await t.q(`SELECT 1 FROM notifications WHERE event_type LIKE 'session.%'`)).length, 0, 'nobody is notified')
+  // only admins see them, in their own tab
+  const tab = await rows(admin, `SELECT label FROM activity_feed(p_category => 'sessions', p_limit => 50)`)
+  assert.deepEqual(tab.map(r => r.label).sort(), ['Signed In', 'Signed In', 'Signed Out'])
+  assert.equal((await rows(staff, `SELECT * FROM activity_feed(p_category => 'sessions')`)).length, 0)
+  // a removed account's sessions are not "sign-outs"; a broken row never blocks signing in
+  const gone = await t.invite('gone@x.y')
+  await t.q(`INSERT INTO auth.sessions (user_id) VALUES ($1)`, [gone])
+  await t.db.exec(`DELETE FROM auth.users WHERE id = '${gone}'`)
+  assert.equal((await t.q(`SELECT 1 FROM audit_log WHERE event_type = 'session.signed_out' AND object_name = 'gone@x.y'`)).length, 0)
+  assert.equal((await t.q(`SELECT browser_summary(NULL) a, browser_summary('Mozilla/5.0 (Macintosh; Intel Mac OS X) Edg/120') b`))[0].b, 'Edge on Mac')
 })
 
 test('the email of an account follows Supabase Auth', async () => {

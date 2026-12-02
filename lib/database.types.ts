@@ -163,7 +163,7 @@ export interface ActivityRow {
   key: string                    // audit-<uuid> | alert-<id>
   event_type: string
   label: string
-  category: 'network' | 'alerts' | 'users' | 'devices' | 'settings' | 'other'
+  category: 'network' | 'alerts' | 'users' | 'sessions' | 'devices' | 'settings' | 'other'
   severity: AlertSeverity
   happened_at: string
   actor: string
