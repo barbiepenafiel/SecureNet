@@ -327,6 +327,6 @@ Capstone project, Bachelor of Science in Information Technology, Institute of Co
 
 | Name | Role |
 |---|---|
-| Barbie T. Peñafiel | *Role to be added* |
-| Kervin P. Remonde | *Role to be added* |
-| Christian Jericho P. Loquillano | *Role to be added* |
+| Barbie T. Peñafiel | System Analyst |
+| Kervin P. Remonde | Documentarian |
+| Christian Jericho P. Loquillano | Programmer |
