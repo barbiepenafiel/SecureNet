@@ -13,6 +13,8 @@
 -- Each user still sees and changes only their own rows (row-level security).
 -- Re-creates, with the same signatures: notification_rows,
 -- notification_feed_rows, notification_index, notification_unread_count.
+-- If you ever run migration_accounts.sql or migration_events.sql again, run
+-- this file again after them (they replace these functions).
 -- ─────────────────────────────────────────────────────────────
 
 DO $$

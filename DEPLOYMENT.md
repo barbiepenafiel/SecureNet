@@ -46,6 +46,7 @@ Each file is safe to run more than once.
 | `supabase/migration_events.sql` | **Required.** One event catalog for the activity log and the notifications, retry-safe event writing, append-only activity log. Run after `migration_lockdown.sql`. |
 | `supabase/migration_performance.sql` | Recommended. Indexes for the agent's alert lookups. |
 | `supabase/migration_signins.sql` | Sign-ins and sign-outs in the Audit Log (Sign-ins tab). Run after `migration_events.sql`. |
+| `supabase/migration_mark_unread.sql` | **Mark as unread** for notifications (bell and Notifications page). Run after `migration_events.sql`; run it again whenever `migration_accounts.sql` or `migration_events.sql` is run again. |
 
 ### 1b. Account emails (Supabase → Authentication)
 
