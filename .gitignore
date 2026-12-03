@@ -8,3 +8,6 @@ nul
 
 .vercel
 *.log
+
+demo-recorder/
+demo-clips/
