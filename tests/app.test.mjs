@@ -62,6 +62,10 @@ test('merging: newest first, no duplicates, limited', () => {
 
 test('a notifications row becomes a list row', () => {
   assert.deepEqual([rowFromNotification({ id: 5, read_at: null, cleared_at: null }).key, rowFromNotification({ id: 5, read_at: 'x' }).read, rowFromNotification({ id: 5, cleared_at: 'x' }).cleared], ['account-5', true, true])
+  // marked as unread: unread until read (marked_unread_at back to NULL) or cleared
+  assert.equal(rowFromNotification({ id: 5, read_at: 'x', marked_unread_at: 'y' }).read, false)
+  assert.equal(rowFromNotification({ id: 5, read_at: 'x', marked_unread_at: null }).read, true)
+  assert.equal(rowFromNotification({ id: 5, read_at: 'x', cleared_at: 'x', marked_unread_at: 'y' }).read, true)
 })
 
 function fakeClient() {

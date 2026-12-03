@@ -6,8 +6,8 @@ import { useAuth } from '@/components/AuthProvider'
 import NotificationItem from '@/components/NotificationItem'
 import type { AlertSeverity } from '@/lib/database.types'
 import {
-  listNotifications, countNotifications, unreadCount, markRead, clearOne, markAllRead,
-  MIGRATION_FILE, type AppNotification,
+  listNotifications, countNotifications, unreadCount, markRead, markUnread, clearOne, markAllRead,
+  isMissingColumn, MIGRATION_FILE, MARK_UNREAD_MIGRATION_FILE, type AppNotification,
 } from '@/lib/notifications'
 import { gated, tabVisible } from '@/lib/gated'
 import { subscribeNotifications } from '@/lib/notification-live'
@@ -90,6 +90,17 @@ export default function NotificationsPage() {
     if (err) { setError('That could not be saved.'); reload() }
   }
 
+  async function handleUnread(target: AppNotification) {
+    if (!userId) return
+    if (items.some(n => n.key === target.key && n.read && !n.cleared)) setCount(c => c + 1)
+    setItems(prev => prev.map(n => n.key === target.key ? { ...n, read: false } : n))
+    const err = await markUnread(userId, target)
+    if (err) {
+      setError(isMissingColumn(err) ? `Mark as unread needs ${MARK_UNREAD_MIGRATION_FILE} to be run in Supabase.` : 'That could not be saved.')
+      reload()
+    }
+  }
+
   async function handleClear(target: AppNotification) {
     if (!userId) return
     if (items.some(n => n.key === target.key && !n.read)) setCount(c => Math.max(0, c - 1))
@@ -149,7 +160,7 @@ export default function NotificationsPage() {
           <div className="notif-empty">{filter === 'unread' ? 'You’re all caught up.' : 'No notifications match this filter.'}</div>
         )}
         {items.map(n => (
-          <NotificationItem key={n.key} n={n} canChange={!missing} onRead={handleRead} onClear={handleClear} />
+          <NotificationItem key={n.key} n={n} canChange={!missing} onRead={handleRead} onUnread={handleUnread} onClear={handleClear} />
         ))}
       </div>
 

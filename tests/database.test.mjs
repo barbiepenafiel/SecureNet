@@ -8,8 +8,9 @@ before(async () => {
   t = await createDb()
   assert.match(await t.attempt(t.sql('migration_lockdown.sql')), /migration_accounts/, 'lockdown refuses to run first')
   // Twice each: every file must be safe to run again
-  for (const f of ['migration_accounts.sql', 'migration_lockdown.sql', 'migration_events.sql', 'migration_signins.sql']) { await t.migrate(f); await t.migrate(f) }
-  await t.migrate('migration_accounts.sql'); await t.migrate('migration_events.sql')
+  assert.match(await t.attempt(t.sql('migration_mark_unread.sql')), /migration_events/, 'mark-unread refuses to run first')
+  for (const f of ['migration_accounts.sql', 'migration_lockdown.sql', 'migration_events.sql', 'migration_signins.sql', 'migration_mark_unread.sql']) { await t.migrate(f); await t.migrate(f) }
+  await t.migrate('migration_accounts.sql'); await t.migrate('migration_events.sql'); await t.migrate('migration_mark_unread.sql')
   admin = await t.id('admin@x.y'); staff = await t.id('staff@x.y')
 })
 const rows = async (uid, s) => (await t.as('authenticated', uid, s)).rows
@@ -244,6 +245,52 @@ test('unread count and mark-all agree with the list', async () => {
   assert.equal(await unread(), await list())
   await t.as('authenticated', admin, `INSERT INTO notification_cursor (user_id, read_before) VALUES ('${admin}', now())`)
   assert.deepEqual([await unread(), await list()], [0, 0])
+})
+
+test('mark as unread: own rows only, counted at once, undone by read, clear or mark-all', async () => {
+  const unread = async () => (await rows(admin, 'SELECT notification_unread_count() c'))[0].c
+  const unreadKeys = async () => (await rows(admin, 'SELECT source, id FROM notification_feed(p_limit => 100, p_unread_only => true)')).map(r => `${r.source}-${r.id}`).sort()
+  const same = async () => {
+    for (const args of ['', 'p_unread_only => true', 'p_include_cleared => true']) {
+      const feed = await rows(admin, `SELECT source, id, is_read, cleared FROM notification_feed(p_limit => 200${args && ', ' + args})`)
+      const old = await rows(admin, `SELECT source, id, is_read, cleared FROM notification_feed_rows(${args}) ORDER BY created_at DESC, source, id DESC`)
+      assert.deepEqual(feed, old, args)
+    }
+    assert.equal(await unread(), (await unreadKeys()).length)
+  }
+  assert.equal(await unread(), 0, 'everything was marked read')
+  // an alert older than 7 days (read by the age rule, never opened) and one of the admin's own notifications
+  const [old] = await t.q(`SELECT id FROM alerts WHERE created_at < now() - interval '8 days' AND NOT suppressed ORDER BY id LIMIT 1`)
+  const [own] = await t.q('SELECT id FROM notifications WHERE user_id = $1 AND cleared_at IS NULL LIMIT 1', [admin])
+  assert.ok(old && own)
+
+  assert.equal((await t.as('authenticated', admin, `INSERT INTO notification_reads (user_id, alert_id, marked_unread_at) VALUES ('${admin}', ${old.id}, now())
+    ON CONFLICT (user_id, alert_id) DO UPDATE SET marked_unread_at = excluded.marked_unread_at`)).affectedRows, 1)
+  assert.equal((await t.as('authenticated', admin, `UPDATE notifications SET marked_unread_at = now() WHERE id = ${own.id}`)).affectedRows, 1)
+  assert.deepEqual(await unreadKeys(), [`account-${own.id}`, `alert-${old.id}`].sort())
+  assert.equal(await unread(), 2)
+  await same()
+
+  // nobody else can change them
+  await refused('authenticated', staff, `UPDATE notifications SET marked_unread_at = NULL WHERE id = ${own.id}`)
+  await refused('authenticated', staff, `UPDATE notification_reads SET marked_unread_at = NULL WHERE user_id = '${admin}'`)
+  assert.ok((await t.as('authenticated', staff, `INSERT INTO notification_reads (user_id, alert_id, marked_unread_at) VALUES ('${admin}', ${old.id}, now())`)).err)
+  assert.ok((await t.as('anon', null, `UPDATE notifications SET marked_unread_at = now()`)).err)
+  assert.equal(await unread(), 2)
+
+  // marking read again clears it
+  await t.as('authenticated', admin, `UPDATE notification_reads SET read_at = now(), marked_unread_at = NULL WHERE user_id = '${admin}' AND alert_id = ${old.id}`)
+  await t.as('authenticated', admin, `UPDATE notifications SET read_at = now(), marked_unread_at = NULL WHERE id = ${own.id}`)
+  assert.deepEqual([await unread(), (await unreadKeys()).length], [0, 0])
+
+  // a cleared notification is never unread; "Mark all as read" also ends a mark
+  await t.as('authenticated', admin, `UPDATE notification_reads SET marked_unread_at = now() WHERE user_id = '${admin}' AND alert_id = ${old.id}`)
+  await t.as('authenticated', admin, `UPDATE notifications SET marked_unread_at = now(), cleared_at = now() WHERE id = ${own.id}`)
+  assert.deepEqual(await unreadKeys(), [`alert-${old.id}`])
+  await same()
+  await t.as('authenticated', admin, `UPDATE notification_cursor SET read_before = now() WHERE user_id = '${admin}'`)
+  assert.deepEqual([await unread(), (await unreadKeys()).length], [0, 0])
+  await t.as('authenticated', admin, `UPDATE notifications SET cleared_at = NULL, marked_unread_at = NULL WHERE id = ${own.id}`)
 })
 
 // ── Remaining tables ─────────────────────────────────────────
