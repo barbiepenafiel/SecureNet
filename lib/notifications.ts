@@ -105,33 +105,45 @@ export async function unreadCount(): Promise<number | null> {
   return typeof data === 'number' ? data : Number(data) || 0
 }
 
-async function upsertReads(userId: string, alertIds: number[], clear: boolean) {
-  if (!alertIds.length) return null
-  const now = new Date().toISOString()
-  const rows = alertIds.map(alert_id => clear
-    ? { user_id: userId, alert_id, read_at: now, cleared_at: now }
-    : { user_id: userId, alert_id, read_at: now })
-  // Marking as read never un-clears: only read_at is written
-  const { error } = await supabase.from('notification_reads')
-    .upsert(rows, { onConflict: 'user_id,alert_id', ignoreDuplicates: false })
-  return error
+export const MARK_UNREAD_MIGRATION_FILE = 'supabase/migration_mark_unread.sql'
+
+// `marked_unread_at` exists only after migration_mark_unread.sql
+export function isMissingColumn(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false
+  return err.code === 'PGRST204' || err.code === '42703' || /marked_unread_at/.test(err.message ?? '')
 }
 
-// Row-level security limits this to the user's own rows
-async function updateOwn(userId: string, id: number, clear: boolean) {
-  const now = new Date().toISOString()
-  const { error } = await supabase.from('notifications')
-    .update(clear ? { read_at: now, cleared_at: now } : { read_at: now })
-    .eq('id', id).eq('user_id', userId)
-  return error
+type Change = { read_at?: string; cleared_at?: string; marked_unread_at?: string | null }
+
+// Writes the change; before migration_mark_unread.sql only read / clear can be
+// saved, so the marked_unread_at part is dropped and the rest saved anyway.
+async function save(userId: string, n: AppNotification, change: Change) {
+  const write = (c: Change) => n.source === 'alert'
+    // Marking as read never un-clears: only the columns given are written
+    ? supabase.from('notification_reads')
+        .upsert({ user_id: userId, alert_id: n.item.id, ...c }, { onConflict: 'user_id,alert_id', ignoreDuplicates: false })
+    // Row-level security limits this to the user's own rows
+    : supabase.from('notifications').update(c).eq('id', n.item.id).eq('user_id', userId)
+  const { error } = await write(change)
+  if (!error || !isMissingColumn(error) || !('marked_unread_at' in change) || change.marked_unread_at) return error
+  const rest: Change = { ...change }
+  delete rest.marked_unread_at
+  if (!Object.keys(rest).length) return null
+  return (await write(rest)).error
 }
 
-const setState = (userId: string, n: AppNotification, clear: boolean) =>
-  n.source === 'alert' ? upsertReads(userId, [n.item.id], clear) : updateOwn(userId, n.item.id, clear)
+const now = () => new Date().toISOString()
 
-export const markRead = (userId: string, n: AppNotification) => setState(userId, n, false)
-export const clearOne = (userId: string, n: AppNotification) => setState(userId, n, true)
-
+// Read again: also ends an earlier "Mark as unread"
+export const markRead = (userId: string, n: AppNotification) =>
+  save(userId, n, { read_at: now(), marked_unread_at: null })
+export const clearOne = (userId: string, n: AppNotification) => {
+  const t = now()
+  return save(userId, n, { read_at: t, cleared_at: t, marked_unread_at: null })
+}
+// Unread until read again, cleared, or "Mark all as read" (any age)
+export const markUnread = (userId: string, n: AppNotification) =>
+  save(userId, n, { marked_unread_at: now() })
 export async function markAllRead(userId: string) {
   const { error } = await supabase.from('notification_cursor')
     .upsert({ user_id: userId, read_before: new Date().toISOString() }, { onConflict: 'user_id' })

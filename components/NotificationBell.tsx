@@ -6,8 +6,8 @@ import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/components/AuthProvider'
 import NotificationItem from '@/components/NotificationItem'
 import {
-  listNotifications, unreadCount, markRead, clearOne, markAllRead,
-  MIGRATION_FILE, type AppNotification,
+  listNotifications, unreadCount, markRead, markUnread, clearOne, markAllRead,
+  isMissingColumn, MIGRATION_FILE, MARK_UNREAD_MIGRATION_FILE, type AppNotification,
 } from '@/lib/notifications'
 import { gated } from '@/lib/gated'
 import { mergeLive, subscribeNotifications } from '@/lib/notification-live'
@@ -115,6 +115,18 @@ export default function NotificationBell() {
     if (err) { setError('That could not be saved.'); load() }
   }
 
+  async function handleUnread(target: AppNotification) {
+    if (!userId) return
+    const wasRead = items.some(n => n.key === target.key && n.read && !n.cleared)
+    setItems(prev => prev.map(n => n.key === target.key ? { ...n, read: false } : n))
+    if (wasRead) setCount(c => c + 1)
+    const err = await markUnread(userId, target)
+    if (err) {
+      setError(isMissingColumn(err) ? `Mark as unread needs ${MARK_UNREAD_MIGRATION_FILE} to be run in Supabase.` : 'That could not be saved.')
+      load()
+    }
+  }
+
   async function handleClear(target: AppNotification) {
     if (!userId) return
     const wasUnread = items.some(n => n.key === target.key && !n.read)
@@ -195,7 +207,7 @@ export default function NotificationBell() {
           )}
           {items.map(n => (
             <NotificationItem key={n.key} n={n} compact canChange={!missing}
-              onRead={handleRead} onClear={handleClear} />
+              onRead={handleRead} onUnread={handleUnread} onClear={handleClear} />
           ))}
         </div>
 

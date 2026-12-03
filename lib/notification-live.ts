@@ -20,11 +20,13 @@ export interface RealtimeClient {
 }
 
 // A `notifications` row as it appears in the list
+// ("Mark as unread" keeps it unread until it is read or cleared again)
 export function rowFromNotification(r: Record<string, unknown>): LiveRow {
+  const markedUnread = r.marked_unread_at != null && r.cleared_at == null
   return {
     key: `account-${r.id}`, source: 'account',
     item: r as unknown as LiveRow['item'],
-    read: r.read_at != null || r.cleared_at != null, cleared: r.cleared_at != null,
+    read: !markedUnread && (r.read_at != null || r.cleared_at != null), cleared: r.cleared_at != null,
   }
 }
 

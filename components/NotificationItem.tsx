@@ -23,10 +23,11 @@ interface Props {
   canChange: boolean                 // false before the migration is run
   onRead: (n: AppNotification) => void
   onClear: (n: AppNotification) => void
-  compact?: boolean                  // dropdown (true) vs history page
+  onUnread?: (n: AppNotification) => void   // "Mark as unread" on a read item
+  compact?: boolean                 // dropdown (true) vs history page
 }
 
-export default function NotificationItem({ n, canChange, onRead, onClear, compact }: Props) {
+export default function NotificationItem({ n, canChange, onRead, onClear, onUnread, compact }: Props) {
   const { can } = useAuth()
   const alert = n.source === 'alert' ? n.item : null
   const own = n.source === 'account' ? n.item : null
@@ -81,6 +82,11 @@ export default function NotificationItem({ n, canChange, onRead, onClear, compac
           {unread && (
             <button type="button" className="notif-act" title="Mark as read" aria-label="Mark as read" onClick={() => onRead(n)}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><polyline points="20 6 9 17 4 12" /></svg>
+            </button>
+          )}
+          {!unread && !n.cleared && onUnread && (
+            <button type="button" className="notif-act" title="Mark as unread" aria-label="Mark as unread" onClick={() => onUnread(n)}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11" /><polyline points="2 7 12 13 16.5 10.3" /><circle cx="20" cy="5" r="3" fill="currentColor" /></svg>
             </button>
           )}
           {!n.cleared && (
