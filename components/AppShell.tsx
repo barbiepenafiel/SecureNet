@@ -10,7 +10,7 @@ import AIInsightsButton from '@/components/AIInsightsButton'
 // The sign-in and account pages render on their own; every other page gets the full app frame.
 // Navigation: full sidebar on desktop, an icon rail on tablets and a slide-in
 // drawer on phones (opened from the ☰ button in the top bar).
-const BARE_PATHS = ['/login', '/forgot-password', '/set-password', '/no-access']
+const BARE_PATHS = ['/about', '/login', '/forgot-password', '/set-password', '/no-access']
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname()

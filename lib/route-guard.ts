@@ -12,9 +12,10 @@ const ADMIN_ONLY = ['/settings', '/auditlog', '/config']
 
 export const isAdminOnlyPath = (path: string) => ADMIN_ONLY.some(p => path === p || path.startsWith(p + '/'))
 
-// Signed in or not: each shows its own "link expired / not valid" state
+// Signed in or not: the public landing page, and pages that show their own
+// "link expired / not valid" state
 export const isOpenPath = (path: string) =>
-  path === '/forgot-password' || path === '/set-password' || path.startsWith('/auth/confirm/')
+  path === '/about' || path === '/forgot-password' || path === '/set-password' || path.startsWith('/auth/confirm/')
 
 // state: null = not signed in
 export function decide(path: string, state: AccountState | null, role: Role | null): Decision {
@@ -24,7 +25,9 @@ export function decide(path: string, state: AccountState | null, role: Role | nu
   if (state === null) {
     if (path === '/login') return { do: 'allow' }
     if (isApi) return { do: 'deny', status: 401, error: 'Not signed in' }
-    return { do: 'redirect', to: '/login', search: path === '/' ? '' : `?next=${encodeURIComponent(path)}` }
+    // The site's address shows visitors what SecureNet is; other pages ask them to sign in
+    if (path === '/') return { do: 'redirect', to: '/about' }
+    return { do: 'redirect', to: '/login', search: `?next=${encodeURIComponent(path)}` }
   }
 
   if (state !== 'active') {

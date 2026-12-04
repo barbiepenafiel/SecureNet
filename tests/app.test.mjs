@@ -26,6 +26,8 @@ test('who may open what', () => {
   const go = (p, state, role = 'it_staff') => { const d = decide(p, state, role); return d.do === 'redirect' ? d.to + (d.search ?? '') : d.do === 'deny' ? d.status : 'ok' }
   // signed out
   assert.equal(go('/devices', null), '/login?next=%2Fdevices')
+  assert.equal(go('/', null), '/about', 'visitors see the landing page')
+  for (const st of [null, 'set_password', 'unverified', 'active']) assert.equal(go('/about', st), 'ok', `landing page: ${st}`)
   assert.equal(go('/api/users', null), 401)
   for (const p of ['/login', '/forgot-password', '/set-password', '/auth/confirm/invite']) assert.equal(go(p, null), 'ok', p)
   assert.equal(go('/auth/other', null), '/login?next=%2Fauth%2Fother')

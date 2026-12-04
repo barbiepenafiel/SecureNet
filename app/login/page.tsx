@@ -106,7 +106,7 @@ function LoginForm() {
           </button>
 
           <div className="lg-foot">
-            <Lock/><span>No account? Ask a Network Admin to add you.</span>
+            <Lock/><span>No account? Ask a Network Admin to add you. <Link className="lg-link" href="/about">About SecureNet</Link></span>
           </div>
         </form>
 
