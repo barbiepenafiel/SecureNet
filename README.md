@@ -203,6 +203,8 @@ Copy [`.env.example`](.env.example) to `.env` (project root) and, if the agent s
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable (anon) key, used by the browser; row-level security applies | `lib/supabase.ts`, `lib/auth-server.ts`, `middleware.ts`, API routes |
 | `SUPABASE_SERVICE_ROLE_KEY` | Yes | Full database access for server-side API routes and the agent. **Server only, never exposed to the browser.** | API routes (`app/api/*`), `middleware.ts`, `lib/alert-monitor.ts`, agent |
 | `NEXT_PUBLIC_SITE_URL` | Optional | Public address used in invitation links (otherwise the Vercel production address, then the address the admin is using) | `lib/auth-links.ts` |
+| `NEXT_PUBLIC_DEMO_VIDEO_URL` | Optional | Demo video on the landing page (YouTube, Google Drive or `.mp4` link). The Demo section and *Watch the demo* button appear only when set. | `lib/landing.ts`, `app/about/page.tsx` |
+| `NEXT_PUBLIC_MANUAL_URL` | Optional | Link to the PDF user manual for the landing page's *User manual* buttons. | `lib/landing.ts`, `app/about/page.tsx` |
 
 Set automatically by Vercel (do not set them yourself): `VERCEL`, `VERCEL_PROJECT_PRODUCTION_URL`, `NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL`; `NEXT_RUNTIME` is set by Next.js.
 
